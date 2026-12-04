@@ -237,12 +237,12 @@ export default function App() {
       padding: "48px 32px",
       fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
     }}>
-      <style>{
+      <style>{\`
         @keyframes gentlePulse {
           0%, 100% { opacity: 1; transform: scale(1); }
           50% { opacity: 0.65; transform: scale(1.03); }
         }
-      }</style>
+      \`}</style>
 
       <div style={{ maxWidth: "720px", margin: "0 auto 48px", textAlign: "left" }}>
         <p style={{ fontSize: "17px", lineHeight: 1.65, color: "#F4F6F8", margin: 0 }}>
