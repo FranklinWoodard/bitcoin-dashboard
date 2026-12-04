@@ -29,54 +29,72 @@ const TOOLTIPS = {
   }
 }
 
-function MetricCard({ title, value, sub, error, updatedAt, stale, tooltipTitle, onInfo }) {
+function MetricCard({ title, value, sub, error, updatedAt, stale, tooltipTitle, onInfo, pulse }) {
   return (
     <div style={{
-      background: "#2C352B",
-      color: "#EBDAC3",
+      background: "#252A2E",
+      color: "#C8D0D8",
       borderRadius: "14px",
-      padding: "24px 20px",
+      padding: "24px 20px 20px",
       display: "flex",
       flexDirection: "column",
       gap: "8px",
       alignItems: "center",
       textAlign: "center",
       position: "relative",
-      boxShadow: "0 4px 16px rgba(0,0,0,0.25)"
+      boxShadow: "0 4px 16px rgba(0,0,0,0.3)",
+      minHeight: "180px"
     }}>
-      <p style={{ margin: 0, fontSize: "11px", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.08em", color: "#BCD6AC" }}>{title}</p>
+      <p style={{ margin: 0, fontSize: "11px", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.08em", color: "#6080A0" }}>{title}</p>
       {error ? (
-        <p style={{ fontSize: "15px", color: "#E8B4A0", margin: 0 }}>{error}</p>
+        <p style={{ fontSize: "15px", color: "#E07050", margin: 0 }}>{error}</p>
       ) : (
         <>
-          <p style={{ fontSize: "32px", fontWeight: 700, margin: "6px 0 0", color: "#F7F1E8" }}>{value ?? "Loading..."}</p>
-          {sub && <p style={{ color: "#C9B8A0", margin: 0, fontSize: "13px" }}>{sub}</p>}
-          {updatedAt && (
-            <p style={{ color: "#8A9A88", margin: "4px 0 0", fontSize: "11px" }}>
-              {new Date(updatedAt).toLocaleTimeString()}
+          <p style={{ fontSize: "32px", fontWeight: 700, margin: "6px 0 0", color: "#F4F6F8" }}>{value ?? "Loading..."}</p>
+          {sub && (
+            <p
+              style={{
+                color: "#C8D0D8",
+                margin: 0,
+                fontSize: "13px",
+                animation: pulse ? "gentlePulse 2s ease-in-out" : "none"
+              }}
+            >
+              {sub}
             </p>
           )}
         </>
       )}
-      {stale && <span style={{ fontSize: "11px", color: "#D4A574", marginTop: "2px" }}>stale</span>}
+      {stale && <span style={{ fontSize: "11px", color: "#B85C38", marginTop: "2px" }}>stale</span>}
       {tooltipTitle && (
         <button
           onClick={onInfo}
           style={{
-            marginTop: "10px",
+            marginTop: "auto",
             background: "transparent",
             border: "none",
-            color: "#F7F1E8",
+            color: "#B85C38",
             fontSize: "13px",
             fontWeight: 700,
             cursor: "pointer",
-            textDecoration: "underline",
-            textUnderlineOffset: "3px",
-            padding: 0
+            padding: "4px 0 0",
+            lineHeight: 1.3
           }}
         >
           {tooltipTitle}
         </button>
+      )}
+      {updatedAt && (
+        <p style={{
+          position: "absolute",
+          bottom: "12px",
+          right: "16px",
+          margin: 0,
+          fontSize: "10px",
+          color: "#6080A0"
+        }}>
+          Last updated {new Date(updatedAt).toLocaleTimeString()}
+        </p>
       )}
     </div>
   )
@@ -90,7 +108,7 @@ function TooltipModal({ tooltip, onClose }) {
       style={{
         position: "fixed",
         inset: 0,
-        background: "rgba(20,24,19,0.75)",
+        background: "rgba(28,32,36,0.85)",
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
@@ -101,18 +119,18 @@ function TooltipModal({ tooltip, onClose }) {
       <div
         onClick={e => e.stopPropagation()}
         style={{
-          background: "#2C352B",
-          color: "#EBDAC3",
+          background: "#252A2E",
+          color: "#C8D0D8",
           borderRadius: "16px",
           padding: "28px 32px",
           maxWidth: "480px",
           width: "100%",
-          boxShadow: "0 16px 48px rgba(0,0,0,0.4)",
+          boxShadow: "0 16px 48px rgba(0,0,0,0.5)",
           textAlign: "left"
         }}
       >
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "14px" }}>
-          <h2 style={{ margin: 0, fontSize: "20px", fontWeight: 700, color: "#F7F1E8" }}>{tooltip.title}</h2>
+          <h2 style={{ margin: 0, fontSize: "20px", fontWeight: 700, color: "#F4F6F8" }}>{tooltip.title}</h2>
           <button
             onClick={onClose}
             style={{
@@ -120,7 +138,7 @@ function TooltipModal({ tooltip, onClose }) {
               border: "none",
               fontSize: "24px",
               cursor: "pointer",
-              color: "#8A9A88",
+              color: "#6080A0",
               lineHeight: 1,
               padding: 0
             }}
@@ -129,7 +147,7 @@ function TooltipModal({ tooltip, onClose }) {
             \u00d7
           </button>
         </div>
-        <p style={{ margin: 0, fontSize: "15px", lineHeight: 1.6, color: "#EBDAC3" }}>{tooltip.body}</p>
+        <p style={{ margin: 0, fontSize: "15px", lineHeight: 1.6, color: "#C8D0D8" }}>{tooltip.body}</p>
       </div>
     </div>
   )
@@ -146,6 +164,7 @@ export default function App() {
   const [updated, setUpdated] = useState({})
   const [stale, setStale] = useState({})
   const [activeTooltip, setActiveTooltip] = useState(null)
+  const [pulseSupply, setPulseSupply] = useState(false)
   const prevBlockHeight = useRef(null)
 
   const fetchMetric = async (path, setter, formatter, key) => {
@@ -195,7 +214,8 @@ export default function App() {
       setInterval(async () => {
         const newHeight = await fetchMetric("/api/blockheight", setBlockHeight, d => d.blockHeight.toLocaleString(), "block")
         if (newHeight && prevBlockHeight.current && newHeight !== prevBlockHeight.current) {
-          console.log("New block:", newHeight)
+          setPulseSupply(true)
+          setTimeout(() => setPulseSupply(false), 2000)
         }
         if (newHeight) prevBlockHeight.current = newHeight
       }, 30_000),
@@ -211,18 +231,24 @@ export default function App() {
 
   return (
     <div style={{
-      background: "#1C231B",
+      background: "#1C2024",
       minHeight: "100vh",
-      color: "#EBDAC3",
-      padding: "40px 32px",
+      color: "#C8D0D8",
+      padding: "48px 32px",
       fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
     }}>
-      <h1 style={{ fontSize: "32px", fontWeight: 700, margin: "0 0 6px", color: "#F7F1E8", textAlign: "center" }}>
-        Bitcoin Network
-      </h1>
-      <p style={{ color: "#BCD6AC", margin: "0 0 36px", fontSize: "15px", textAlign: "center" }}>
-        Live data from the Bitcoin blockchain
-      </p>
+      <style>{
+        @keyframes gentlePulse {
+          0%, 100% { opacity: 1; transform: scale(1); }
+          50% { opacity: 0.65; transform: scale(1.03); }
+        }
+      }</style>
+
+      <div style={{ maxWidth: "720px", margin: "0 auto 48px", textAlign: "left" }}>
+        <p style={{ fontSize: "17px", lineHeight: 1.65, color: "#F4F6F8", margin: 0 }}>
+          Bitcoin represents property rights for every human on earth. Its design enforces truth, honesty, and cooperation without requiring trust in any institution. Miners assemble and protect the ledger by expending real energy. Nodes relay transactions and independently verify every rule. People, through the transactions they broadcast, become the ledger itself. The figures below are live readings taken from this living digital ecosystem.
+        </p>
+      </div>
 
       <div style={{
         display: "grid",
@@ -286,6 +312,7 @@ export default function App() {
           stale={stale.supply}
           tooltipTitle={TOOLTIPS.supply.title}
           onInfo={() => setActiveTooltip(TOOLTIPS.supply)}
+          pulse={pulseSupply}
         />
       </div>
 
