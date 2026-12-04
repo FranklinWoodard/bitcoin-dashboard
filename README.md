@@ -4,7 +4,7 @@ A full-stack, educational Bitcoin network dashboard displaying live blockchain d
 
 ## Current Status
 
-Live data fetching for the six core network metrics is working (hashrate, mining difficulty, next difficulty adjustment, block height, node count, circulating supply). Backend acts as a proxy. Frontend displays the values in a simple dark-mode card grid with basic error handling.
+Live data fetching for the six core network metrics is working (hashrate, mining difficulty, next difficulty adjustment, block height, node count, circulating supply). Backend proxies with in-memory TTL caching. Frontend polls at appropriate intervals, shows last-updated times, and marks cards stale when a refresh fails. Block height change detection is in place for the upcoming pulse animation.
 
 Next: harden data layer (caching + polling), add educational tooltips, block pulse, DCA calculator, and Bitcoin in the Wild stories.
 
@@ -45,7 +45,7 @@ Frontend runs at `http://localhost:5173`
 ## Roadmap
 
 - [x] Live data fetching for core metrics
-- [ ] Hardened data layer (caching, polling, graceful degradation)
+- [x] Hardened data layer (caching, polling, graceful degradation)
 - [ ] Educational tooltips (Proof of Work, Consensus, Immutability)
 - [ ] Block height pulse animation on new block detection
 - [ ] DCA Investment Calculator (Geometric Brownian Motion model)
