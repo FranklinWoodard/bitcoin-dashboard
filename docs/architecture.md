@@ -1,0 +1,72 @@
+# Architecture Decision Record
+
+**Status:** Accepted  
+**Date:** 2026-12-05  
+**Scope:** Bitcoin Network Dashboard (current) and its role inside the longer-term educational site.
+
+## Goals
+
+- Present live, verifiable Bitcoin network data with educational context (no hype).
+- Keep a clean boundary so the frontend never depends on specific external APIs or a future self-hosted node.
+- Allow the system to evolve for decades: new content surfaces, a research pipeline, and later tools can be added without rewriting the dashboard.
+- Support hireability work (LLM APIs, agents, retrieval, evals) inside the same boundaries when the time comes.
+
+## Non-goals (for the near-term sprint and the core architecture)
+
+- Full research engine, video generation, paywall, advising, or custody features.
+- Training models from scratch or deep ML infrastructure.
+- Locking content or data into any single frontend framework or third-party page builder.
+
+## Current architecture
+
+```
+React (Vite) frontend
+        |
+        |  HTTP only to our backend
+        v
+FastAPI backend
+  • Proxy + in-memory TTL cache
+  • Owns all external calls (Mempool.space, Blockchain.info, Bitnodes, CoinGecko, …)
+  • Future: content endpoints, agent orchestration, node RPC
+        |
+        v
+External data sources / future content store / future node
+```
+
+- Frontend is display and interaction only.
+- Backend is the sole owner of external data, caching, and any enrichment.
+- All six core metrics, polling, stale handling, and the supply-line pulse already follow this split.
+
+## Boundaries and data ownership
+
+| Concern                    | Owner          | Notes |
+|---------------------------|----------------|-------|
+| Live network metrics      | Backend        | Cached; frontend only renders |
+| Educational tooltips      | Frontend (static) | Can later move to content endpoint |
+| Intro / static copy       | Frontend       | Easy to externalize later |
+| Future articles / stories | Backend + content store | Frontend fetches via same API style |
+| Auth / paywall (years out)| Separate service or backend module | Must not leak into metric paths |
+| Research agent (later)    | Backend service | Writes into the content store; frontend stays unaware of generation method |
+
+## Upgrade paths
+
+- Swap public APIs for a self-hosted Bitcoin node: change only backend data sources; frontend contract unchanged.
+- Add “Bitcoin in the Wild” style articles: new backend endpoint(s) that return markdown or structured records; frontend adds a simple reader. This is the intended first prototype of the research surface.
+- Introduce an LLM-backed research loop: agent lives behind the backend, produces the same article records, optionally with retrieval over a small corpus and basic evals. Frontend and metric paths remain untouched.
+- Multi-decade changes: new major components attach as additional backend services or sibling services. The frontend data layer and the metric API stay stable.
+
+## Relation to the larger vision
+
+The dashboard is the first concrete piece of the Bitcoin suite. Its architecture already satisfies the long-term constraint (clear boundaries, upgradeable without rewrites). The research-engine prototype (short educational articles) and any later hireability-focused LLM work attach at the backend/content layer. No change to the current dashboard architecture is required.
+
+## Decision
+
+Keep the existing frontend/backend split. Document it here. All near-term additions (article prototype, small RAG or agent experiments) must respect the boundary: frontend never calls external or LLM APIs directly; backend owns data and generation.
+
+## Consequences
+
+- Positive: easy to reason about, test, and hand to other models for review; supports both the educational mission and later AI-native portfolio work.
+- Negative: slightly more boilerplate for simple static content (acceptable).
+
+---
+*This record is the source of truth for architectural boundaries. Update it when a boundary changes.*
