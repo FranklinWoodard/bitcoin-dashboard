@@ -237,13 +237,6 @@ export default function App() {
       padding: "48px 32px",
       fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
     }}>
-      <style>{\`
-        @keyframes gentlePulse {
-          0%, 100% { opacity: 1; transform: scale(1); }
-          50% { opacity: 0.65; transform: scale(1.03); }
-        }
-      \`}</style>
-
       <div style={{ maxWidth: "720px", margin: "0 auto 48px", textAlign: "left" }}>
         <p style={{ fontSize: "17px", lineHeight: 1.65, color: "#F4F6F8", margin: 0 }}>
           Bitcoin represents property rights for every human on earth. Its design enforces truth, honesty, and cooperation without requiring trust in any institution. Miners assemble and protect the ledger by expending real energy. Nodes relay transactions and independently verify every rule. People, through the transactions they broadcast, become the ledger itself. The figures below are live readings taken from this living digital ecosystem.
