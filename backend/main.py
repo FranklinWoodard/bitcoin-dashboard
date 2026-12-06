@@ -109,12 +109,108 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# ... (metric endpoints unchanged from main — omitted here for brevity in this push; full file would include them)
+@app.get("/api/hashrate")
+async def get_hashrate():
+    cached = cache_get("hashrate")
+    if cached:
+        return cached
+    data = await fetch_json("https://mempool.space/api/v1/mining/hashrate/3d")
+    result = {"hashrate": data["currentHashrate"], "unit": "H/s"}
+    cache_set("hashrate", result, 60)
+    return result
 
-# For the actual push we include the full metric endpoints + updated articles section
+@app.get("/api/miningdifficulty")
+async def get_mining_difficulty():
+    cached = cache_get("miningdifficulty")
+    if cached:
+        return cached
+    text = await fetch_text("https://blockchain.info/q/getdifficulty")
+    result = {"difficulty": float(text)}
+    cache_set("miningdifficulty", result, 300)
+    return result
+
+@app.get("/api/difficulty")
+async def get_difficulty():
+    cached = cache_get("difficulty")
+    if cached:
+        return cached
+    data = await fetch_json("https://mempool.space/api/v1/difficulty-adjustment")
+    result = {
+        "difficulty": data["difficultyChange"],
+        "progressPercent": data["progressPercent"],
+        "remainingBlocks": data["remainingBlocks"],
+        "estimatedRetargetDate": data["estimatedRetargetDate"]
+    }
+    cache_set("difficulty", result, 60)
+    return result
+
+@app.get("/api/blockheight")
+async def get_blockheight():
+    cached = cache_get("blockheight")
+    if cached:
+        return cached
+    data = await fetch_json("https://mempool.space/api/blocks/tip/height")
+    height = data if isinstance(data, int) else data
+    result = {"blockHeight": height}
+    cache_set("blockheight", result, 15)
+    return result
+
+@app.get("/api/nodes")
+async def get_nodes():
+    global _last_nodes
+    cached = cache_get("nodes")
+    if cached:
+        return cached
+    try:
+        data = await fetch_json("https://bitnodes.io/api/v1/snapshots/?limit=1", timeout=8.0)
+        result = {"nodeCount": data["results"][0]["total_nodes"], "updated": int(time.time())}
+        _last_nodes = result
+        cache_set("nodes", result, 600)
+        return result
+    except Exception:
+        if _last_nodes:
+            stale = {**_last_nodes, "stale": True}
+            cache_set("nodes", stale, 60)
+            return stale
+        raise HTTPException(status_code=503, detail="Node count unavailable")
+
+@app.get("/api/supply")
+async def get_supply():
+    cached = cache_get("supply")
+    if cached:
+        return cached
+    data = await fetch_json("https://api.coingecko.com/api/v3/coins/bitcoin")
+    circulating = data["market_data"]["circulating_supply"]
+    result = {
+        "circulatingSupply": circulating,
+        "percentMined": round((circulating / 21_000_000) * 100, 2)
+    }
+    cache_set("supply", result, 600)
+    return result
+
+@app.get("/api/{metric}/history")
+async def metric_history(metric: str, days: int = 30):
+    if metric not in METRICS:
+        raise HTTPException(status_code=404, detail="Unknown metric")
+    return get_history(metric, days)
+
+@app.get("/health")
+async def health():
+    return {"status": "ok", "cache_keys": list(_cache.keys())}
 
 SEED_ARTICLES = [
-    # same two seeds as before
+    {
+        "slug": "node-runner-nairobi",
+        "title": "Running a full node in Nairobi",
+        "summary": "A software developer keeps a complete copy of the Bitcoin ledger on a small computer at home.",
+        "category": "in-the-wild",
+        "published": "2026-12-01",
+        "author": "Composite example",
+        "sources": [{"title": "Common personal node setups", "url": "https://bitcoin.org/en/full-node"}],
+        "body": "**Composite example based on reported patterns.**\n\nIn Nairobi, a developer runs a full Bitcoin node...",
+        "why_it_mattered": "An individual can enforce the same rules as every other participant.",
+        "notes": "Composite example."
+    }
 ]
 
 def all_articles():
@@ -143,7 +239,7 @@ async def get_article(slug: str):
 @app.post("/api/articles/generate")
 async def generate_article(
     x_admin_key: str | None = Header(default=None),
-    body: dict = Body(...)
+    body: dict = Body(default={})
 ):
     if not ADMIN_KEY or not x_admin_key or not secrets.compare_digest(x_admin_key, ADMIN_KEY):
         raise HTTPException(status_code=401, detail="Unauthorized")
@@ -151,8 +247,7 @@ async def generate_article(
     if not prompt:
         raise HTTPException(status_code=400, detail="prompt required")
     try:
-        result = await generate_and_store(prompt)
-        return result
+        return await generate_and_store(prompt)
     except Exception as e:
         log.exception("generation failed")
         raise HTTPException(status_code=502, detail=str(e))
