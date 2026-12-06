@@ -1,8 +1,13 @@
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Header
 from fastapi.middleware.cors import CORSMiddleware
+from contextlib import asynccontextmanager
 import httpx
 import time
+import asyncio
 from typing import Any
+from storage import write_point, get_history, prune_old
+
+METRICS = ["hashrate", "miningdifficulty", "difficulty", "blockheight", "nodes", "supply"]
 
 app = FastAPI(title="Bitcoin Network Dashboard API")
 
@@ -13,8 +18,8 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Simple in-memory cache: {key: (expires_at, value)}
 _cache: dict[str, tuple[float, Any]] = {}
+_last_nodes: dict | None = None
 
 def cache_get(key: str):
     if key in _cache:
@@ -45,17 +50,71 @@ async def fetch_text(url: str, timeout: float = 10.0):
         except Exception as e:
             raise HTTPException(status_code=502, detail=f"Upstream error: {str(e)}")
 
+async def sample_once():
+    """Background sampler — writes current values when available."""
+    try:
+        data = await fetch_json("https://mempool.space/api/v1/mining/hashrate/3d")
+        write_point("hashrate", data["currentHashrate"])
+    except Exception:
+        pass
+    try:
+        text = await fetch_text("https://blockchain.info/q/getdifficulty")
+        write_point("miningdifficulty", float(text))
+    except Exception:
+        pass
+    try:
+        data = await fetch_json("https://mempool.space/api/v1/difficulty-adjustment")
+        write_point("difficulty", data["difficultyChange"])
+    except Exception:
+        pass
+    try:
+        data = await fetch_json("https://mempool.space/api/blocks/tip/height")
+        height = data if isinstance(data, int) else data
+        write_point("blockheight", float(height))
+    except Exception:
+        pass
+    try:
+        data = await fetch_json("https://bitnodes.io/api/v1/snapshots/?limit=1", timeout=8.0)
+        write_point("nodes", float(data["results"][0]["total_nodes"]))
+    except Exception:
+        pass
+    try:
+        data = await fetch_json("https://api.coingecko.com/api/v3/coins/bitcoin")
+        write_point("supply", data["market_data"]["circulating_supply"])
+    except Exception:
+        pass
+    prune_old(90)
+
+async def sample_loop():
+    while True:
+        await sample_once()
+        await asyncio.sleep(600)
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    task = asyncio.create_task(sample_loop())
+    yield
+    task.cancel()
+
+app = FastAPI(title="Bitcoin Network Dashboard API", lifespan=lifespan)
+
+# Re-add middleware after re-creating app with lifespan
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
 @app.get("/api/hashrate")
 async def get_hashrate():
     cached = cache_get("hashrate")
     if cached:
         return cached
     data = await fetch_json("https://mempool.space/api/v1/mining/hashrate/3d")
-    result = {
-        "hashrate": data["currentHashrate"],
-        "unit": "H/s"
-    }
-    cache_set("hashrate", result, 60)  # 60s
+    result = {"hashrate": data["currentHashrate"], "unit": "H/s"}
+    cache_set("hashrate", result, 60)
+    write_point("hashrate", data["currentHashrate"])
     return result
 
 @app.get("/api/miningdifficulty")
@@ -65,7 +124,8 @@ async def get_mining_difficulty():
         return cached
     text = await fetch_text("https://blockchain.info/q/getdifficulty")
     result = {"difficulty": float(text)}
-    cache_set("miningdifficulty", result, 300)  # 5 min – changes slowly
+    cache_set("miningdifficulty", result, 300)
+    write_point("miningdifficulty", float(text))
     return result
 
 @app.get("/api/difficulty")
@@ -81,6 +141,7 @@ async def get_difficulty():
         "estimatedRetargetDate": data["estimatedRetargetDate"]
     }
     cache_set("difficulty", result, 60)
+    write_point("difficulty", data["difficultyChange"])
     return result
 
 @app.get("/api/blockheight")
@@ -91,21 +152,27 @@ async def get_blockheight():
     data = await fetch_json("https://mempool.space/api/blocks/tip/height")
     height = data if isinstance(data, int) else data
     result = {"blockHeight": height}
-    cache_set("blockheight", result, 15)  # short TTL so frontend can poll for new blocks
+    cache_set("blockheight", result, 15)
+    write_point("blockheight", float(height))
     return result
 
 @app.get("/api/nodes")
 async def get_nodes():
+    global _last_nodes
     cached = cache_get("nodes")
     if cached:
         return cached
     try:
         data = await fetch_json("https://bitnodes.io/api/v1/snapshots/?limit=1", timeout=8.0)
-        result = {"nodeCount": data["results"][0]["total_nodes"]}
+        result = {"nodeCount": data["results"][0]["total_nodes"], "updated": int(time.time())}
+        _last_nodes = result
+        cache_set("nodes", result, 600)
+        write_point("nodes", float(result["nodeCount"]))
+        return result
     except Exception:
-        result = {"nodeCount": 23680, "cached": True}
-    cache_set("nodes", result, 600)  # 10 min
-    return result
+        if _last_nodes:
+            return {**_last_nodes, "stale": True}
+        raise HTTPException(status_code=503, detail="Node count unavailable")
 
 @app.get("/api/supply")
 async def get_supply():
@@ -118,21 +185,26 @@ async def get_supply():
         "circulatingSupply": circulating,
         "percentMined": round((circulating / 21_000_000) * 100, 2)
     }
-    cache_set("supply", result, 600)  # 10 min
+    cache_set("supply", result, 600)
+    write_point("supply", circulating)
     return result
+
+@app.get("/api/{metric}/history")
+async def metric_history(metric: str, days: int = 30):
+    if metric not in METRICS:
+        raise HTTPException(status_code=404, detail="Unknown metric")
+    return get_history(metric, days)
 
 @app.get("/health")
 async def health():
     return {"status": "ok", "cache_keys": list(_cache.keys())}
-
-# --- Article prototype (backend only) ---
 
 ARTICLES = [
     {
         "slug": "node-runner-nairobi",
         "title": "Running a full node in Nairobi",
         "summary": "A software developer keeps a complete copy of the Bitcoin ledger on a small computer at home.",
-        "category": "In the wild",
+        "category": "in-the-wild",
         "published": "2026-12-01",
         "author": "Composite example",
         "sources": [
@@ -146,7 +218,7 @@ ARTICLES = [
         "slug": "remittance-patterns",
         "title": "Sending value across borders without a bank",
         "summary": "Families use Bitcoin to move money from overseas work back home when traditional channels are slow or expensive.",
-        "category": "In the wild",
+        "category": "in-the-wild",
         "published": "2026-12-02",
         "author": "Composite example",
         "sources": [
@@ -178,12 +250,11 @@ async def get_article(slug: str):
             return a
     raise HTTPException(status_code=404, detail="Article not found")
 
-# Placeholder for structured LLM generation + trivial eval.
-# Real implementation will call an LLM with a schema and validate output.
-# Must require an admin key before any real LLM call.
 @app.post("/api/articles/generate")
-async def generate_article_placeholder():
+async def generate_article_placeholder(x_admin_key: str | None = Header(default=None)):
+    if not x_admin_key:
+        raise HTTPException(status_code=401, detail="Admin key required")
     return {
         "status": "not_implemented",
-        "message": "Structured generation + eval will be added behind this endpoint. Requires admin key. Frontend never calls LLMs."
+        "message": "Structured generation + eval will be added behind this endpoint. Frontend never calls LLMs."
     }
