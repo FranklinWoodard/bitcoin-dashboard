@@ -290,38 +290,35 @@ main { flex: 1; }
 .reward-legend { display: flex; justify-content: space-between; gap: 12px; margin-top: 8px; font-family: var(--font-mono); font-size: 12px; color: var(--text-tertiary); font-variant-numeric: tabular-nums; }
 
 /* ---------- Background block wave ---------- */
-@property --g0 { syntax: "<number>"; inherits: true; initial-value: 0; }
-@property --g1 { syntax: "<number>"; inherits: true; initial-value: 0; }
-@property --g2 { syntax: "<number>"; inherits: true; initial-value: 0; }
-@property --g3 { syntax: "<number>"; inherits: true; initial-value: 0; }
-@property --n0 { syntax: "<number>"; inherits: true; initial-value: 0; }
-@property --n1 { syntax: "<number>"; inherits: true; initial-value: 0; }
-@keyframes g0a { 30% { --g0: 1; } 100% { --g0: 0; } } @keyframes g0b { 30% { --g0: 1; } 100% { --g0: 0; } }
-@keyframes g1a { 30% { --g1: 1; } 100% { --g1: 0; } } @keyframes g1b { 30% { --g1: 1; } 100% { --g1: 0; } }
-@keyframes g2a { 30% { --g2: 1; } 100% { --g2: 0; } } @keyframes g2b { 30% { --g2: 1; } 100% { --g2: 0; } }
-@keyframes g3a { 30% { --g3: 1; } 100% { --g3: 0; } } @keyframes g3b { 30% { --g3: 1; } 100% { --g3: 0; } }
-@keyframes n0a { 30% { --n0: 1; } 100% { --n0: 0; } } @keyframes n0b { 30% { --n0: 1; } 100% { --n0: 0; } }
-@keyframes n1a { 30% { --n1: 1; } 100% { --n1: 0; } } @keyframes n1b { 30% { --n1: 1; } 100% { --n1: 0; } }
+/* Compositor-only: the grid is one pre-drawn image; a wave is a soft-edged band that
+   slides across revealing a "lit" copy of the same image. Only transforms animate, so
+   nothing is recalculated or repainted per frame (see BlockWave.jsx). */
 .block-wave {
-  position: absolute; left: 0; right: 0; top: var(--header-h); height: 1180px; z-index: 0; pointer-events: none;
+  --band-w: calc(var(--wave-w, 1200px) * 0.3);
+  position: absolute; left: 0; right: 0; top: var(--header-h); height: 1180px; z-index: 0;
+  pointer-events: none; overflow: hidden;
   -webkit-mask-image: linear-gradient(#000 55%, transparent); mask-image: linear-gradient(#000 55%, transparent);
 }
-.block-wave-col { position: absolute; top: 0; bottom: 0; }
-.block-wave-rect {
-  --blue: min(1, var(--g0) + var(--g1) + var(--g2) + var(--g3));
-  --green: min(1, var(--n0) + var(--n1));
-  position: absolute; left: 0; right: 0; border-radius: 4px;
-  border: 1px solid rgba(var(--wave-rgb), calc(0.06 + var(--blue) * 0.42));
-  background: rgba(var(--wave-rgb), calc(var(--blue) * 0.05));
-  box-shadow: inset 0 0 0 1px rgba(var(--event-rgb), calc(var(--green) * 0.6)),
-              inset 0 0 18px rgba(var(--event-rgb), calc(var(--green) * 0.08));
+.block-wave-base, .block-wave-lit { position: absolute; top: 0; left: 0; height: 100%; background-repeat: no-repeat; }
+.block-wave-base { right: 0; }
+.block-wave-band {
+  position: absolute; top: 0; left: 0; height: 100%; width: var(--band-w); overflow: hidden;
+  will-change: transform; animation: waveBand 2.5s cubic-bezier(0.3, 0, 0.3, 1) both;
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 35%, #000 65%, transparent);
+  mask-image: linear-gradient(to right, transparent, #000 35%, #000 65%, transparent);
 }
+.block-wave-lit { width: var(--wave-w); will-change: transform; animation: waveLit 2.5s cubic-bezier(0.3, 0, 0.3, 1) both; }
+.block-wave-band.is-block, .block-wave-band.is-block > .block-wave-lit { animation-duration: 2.8s; }
+/* The band travels right → left; the lit image counter-moves so it stays fixed to the page. */
+@keyframes waveBand { from { transform: translateX(var(--wave-w)); } to { transform: translateX(calc(-1 * var(--band-w))); } }
+@keyframes waveLit { from { transform: translateX(calc(-1 * var(--wave-w))); } to { transform: translateX(var(--band-w)); } }
 
 /* ---------- Motion ---------- */
 @keyframes livepulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
 @keyframes gentlePulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.55; } }
 @media (prefers-reduced-motion: reduce) {
-  .live-dot.is-live, .pulse, .chain-row, .block-wave-col { animation: none !important; }
+  .live-dot.is-live, .pulse, .chain-row { animation: none !important; }
+  .block-wave-band { display: none; }
 }
 
 /* ---------- Responsive ---------- */
