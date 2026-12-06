@@ -1,4 +1,4 @@
-import { Link } from "../lib/router"
+import Link from "./Link"
 import { useMetrics } from "../lib/metrics"
 import { fmtInt } from "../lib/format"
 

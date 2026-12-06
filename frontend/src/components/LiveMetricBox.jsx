@@ -1,5 +1,5 @@
 // A live figure embedded in an article via {{metric:name}}. Links back to the dashboard.
-import { Link } from "../lib/router"
+import Link from "./Link"
 import { useMetrics } from "../lib/metrics"
 import { VIEWS } from "../lib/views"
 import { fmtTime } from "../lib/format"

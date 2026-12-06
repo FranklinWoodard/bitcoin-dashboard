@@ -1,6 +1,6 @@
 import { useEffect } from "react"
 import { usePath, matchRoute } from "./lib/router"
-import { MetricsProvider } from "./lib/metrics"
+import MetricsProvider from "./components/MetricsProvider"
 import Header from "./components/Header"
 import Footer from "./components/Footer"
 import Home from "./pages/Home"

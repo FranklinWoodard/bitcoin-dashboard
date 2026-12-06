@@ -1,6 +1,6 @@
 import MetricsGrid from "../components/MetricsGrid"
 import ArticleCard from "../components/ArticleCard"
-import { Link } from "../lib/router"
+import Link from "../components/Link"
 import { useArticles } from "../lib/articles"
 
 export default function Home() {
