@@ -1,0 +1,68 @@
+import { useEffect, useRef, useState } from "react"
+import { getJSON } from "../lib/api"
+import { METRICS, MetricsContext } from "../lib/metrics"
+
+const initial = Object.fromEntries(
+  Object.keys(METRICS).map(k => [k, { data: null, updatedAt: null, stale: false, error: null }])
+)
+
+// Polls every metric on its own interval and shares the results via context.
+export default function MetricsProvider({ children }) {
+  const [state, setState] = useState(initial)
+  const [newBlock, setNewBlock] = useState(false)
+  const lastHeight = useRef(null)
+
+  useEffect(() => {
+    let cancelled = false
+    let pulseTimer
+
+    const load = async key => {
+      try {
+        const data = await getJSON(METRICS[key].path)
+        if (cancelled) return
+        // Backend marks a hard-coded fallback with `cached: true`: not live data.
+        const fallback = data?.cached === true
+        setState(s => ({
+          ...s,
+          [key]: {
+            data,
+            updatedAt: fallback ? s[key].updatedAt : Date.now(),
+            stale: fallback,
+            error: null,
+            fallback,
+          },
+        }))
+        if (key === "height") {
+          const h = data.blockHeight
+          if (lastHeight.current !== null && h !== lastHeight.current) {
+            setNewBlock(true)
+            clearTimeout(pulseTimer)
+            pulseTimer = setTimeout(() => setNewBlock(false), 2000)
+          }
+          lastHeight.current = h
+        }
+      } catch (e) {
+        if (cancelled) return
+        console.error(METRICS[key].path, e)
+        setState(s => ({ ...s, [key]: { ...s[key], stale: true, error: "Unavailable" } }))
+      }
+    }
+
+    const timers = Object.entries(METRICS).map(([key, m]) => {
+      load(key)
+      return setInterval(() => load(key), m.every)
+    })
+
+    return () => {
+      cancelled = true
+      timers.forEach(clearInterval)
+      clearTimeout(pulseTimer)
+    }
+  }, [])
+
+  return (
+    <MetricsContext.Provider value={{ metrics: state, newBlock }}>
+      {children}
+    </MetricsContext.Provider>
+  )
+}
