@@ -91,15 +91,27 @@ def expire_old_drafts():
         save_pending(pending)
     return pending
 
+async def _resolve(host: str, port: int) -> list[str]:
+    infos = await asyncio.get_running_loop().getaddrinfo(host, port)
+    return [info[4][0] for info in infos]
+
 async def is_public_https(url: str) -> bool:
+    """True only for https URLs whose host resolves exclusively to public IPs.
+
+    Guards check_sources against server-side requests to private, loopback or
+    link-local addresses (e.g. cloud metadata at 169.254.169.254).
+    """
     p = urlsplit(url)
     if p.scheme != "https" or not p.hostname:
         return False
     try:
-        infos = await asyncio.get_running_loop().getaddrinfo(p.hostname, p.port or 443)
-    except socket.gaierror:
+        addresses = await _resolve(p.hostname, p.port or 443)
+    except (socket.gaierror, OSError):
         return False
-    return all(ipaddress.ip_address(info[4][0]).is_global for info in infos)
+    try:
+        return bool(addresses) and all(ipaddress.ip_address(a).is_global for a in addresses)
+    except ValueError:
+        return False
 
 def eval_article(article: dict) -> list[str]:
     errors = []
@@ -123,6 +135,27 @@ def eval_article(article: dict) -> list[str]:
         errors.append("composite disclosure missing")
     return errors
 
+MAX_REDIRECTS = 3
+
+async def _final_status(client, method: str, url: str) -> tuple[int, str, str | None]:
+    """Request url, following up to MAX_REDIRECTS redirects by hand so every hop is
+    re-checked with is_public_https. GET is streamed: only the status is read.
+    Returns (status, final_url, error_or_None)."""
+    status = 0
+    for _ in range(MAX_REDIRECTS + 1):
+        if method == "HEAD":
+            r = await client.head(url)
+            status, location, redirect = r.status_code, r.headers.get("location"), r.is_redirect
+        else:
+            async with client.stream("GET", url) as r:
+                status, location, redirect = r.status_code, r.headers.get("location"), r.is_redirect
+        if not redirect:
+            return status, url, None
+        url = urljoin(url, location or "")
+        if not await is_public_https(url):
+            return status, url, f"redirect to non-public: {url}"
+    return status, url, f"too many redirects: {url}"
+
 async def check_sources(article: dict) -> list[str]:
     errors = []
     async with httpx.AsyncClient(timeout=5.0, follow_redirects=False) as client:
@@ -132,18 +165,14 @@ async def check_sources(article: dict) -> list[str]:
                 errors.append(f"source not public https: {url}")
                 continue
             try:
-                r = await client.head(url)
-                hops = 0
-                while r.is_redirect and hops < 3:
-                    loc = r.headers.get("location", "")
-                    url = urljoin(url, loc)
-                    if not await is_public_https(url):
-                        errors.append(f"redirect to non-public: {url}")
-                        break
-                    r = await client.head(url)
-                    hops += 1
-                if r.status_code >= 400:
-                    errors.append(f"source unreachable: {url}")
+                status, final, err = await _final_status(client, "HEAD", url)
+                # Many sites reject HEAD (403/405) but serve GET fine.
+                if err is None and status >= 400:
+                    status, final, err = await _final_status(client, "GET", url)
+                if err:
+                    errors.append(err)
+                elif status >= 400:
+                    errors.append(f"source unreachable ({status}): {final}")
             except Exception:
                 errors.append(f"source check failed: {url}")
     return errors
