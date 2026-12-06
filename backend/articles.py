@@ -1,11 +1,15 @@
+import asyncio
+import ipaddress
 import json
 import os
 import re
+import socket
 import time
 import uuid
 from datetime import date
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit, urljoin
 import httpx
 from pydantic import BaseModel, HttpUrl, ValidationError, field_validator
 
@@ -87,6 +91,16 @@ def expire_old_drafts():
         save_pending(pending)
     return pending
 
+async def is_public_https(url: str) -> bool:
+    p = urlsplit(url)
+    if p.scheme != "https" or not p.hostname:
+        return False
+    try:
+        infos = await asyncio.get_running_loop().getaddrinfo(p.hostname, p.port or 443)
+    except socket.gaierror:
+        return False
+    return all(ipaddress.ip_address(info[4][0]).is_global for info in infos)
+
 def eval_article(article: dict) -> list[str]:
     errors = []
     try:
@@ -110,24 +124,24 @@ def eval_article(article: dict) -> list[str]:
     return errors
 
 async def check_sources(article: dict) -> list[str]:
-    # Hardening notes (full private-IP rejection + redirect re-check to be expanded):
-    # - https only
-    # - reject obvious private hosts in URL string for now
     errors = []
-    private_markers = ("127.0.0.1", "localhost", "10.", "192.168.", "169.254.", "172.16.", "172.17.", "172.18.", "172.19.", "172.2", "172.3")
-    async with httpx.AsyncClient(timeout=5.0, follow_redirects=True, max_redirects=3) as client:
+    async with httpx.AsyncClient(timeout=5.0, follow_redirects=False) as client:
         for s in article.get("sources", []):
             url = str(s.get("url", ""))
-            if not url.startswith("https://"):
-                errors.append(f"source must be https: {url}")
-                continue
-            if any(m in url.lower() for m in private_markers):
-                errors.append(f"source host looks private: {url}")
+            if not await is_public_https(url):
+                errors.append(f"source not public https: {url}")
                 continue
             try:
                 r = await client.head(url)
-                if r.status_code >= 400:
-                    r = await client.get(url)
+                hops = 0
+                while r.is_redirect and hops < 3:
+                    loc = r.headers.get("location", "")
+                    url = urljoin(url, loc)
+                    if not await is_public_https(url):
+                        errors.append(f"redirect to non-public: {url}")
+                        break
+                    r = await client.head(url)
+                    hops += 1
                 if r.status_code >= 400:
                     errors.append(f"source unreachable: {url}")
             except Exception:

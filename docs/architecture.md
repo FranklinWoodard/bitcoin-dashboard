@@ -1,10 +1,109 @@
-# Architecture
+# Architecture Decision Record
 
-## Routes
+**Status:** Accepted  
+**Date:** 2026-12-05  
+**Scope:** Bitcoin Network Dashboard (current) and its role inside the longer-term educational site.
 
-- `GET /api/blocks/recent?limit=8` — last N blocks (newest last), interval (may be null or negative), subsidy_sats from height, short cache, stale/503. See #12.
-- Article generate / approve / pending / reject — admin-key protected. Draft → eval + critic → human approve. See #17.
+## Goals
 
-## Env
+- Present live, verifiable Bitcoin network data with educational context (no hype).
+- Keep a clean boundary so the frontend never depends on specific external APIs or a future self-hosted node.
+- Allow the system to evolve for decades: new content surfaces, a research pipeline, and later tools can be added without rewriting the dashboard.
+- Support hireability work (LLM APIs, agents, retrieval, evals) inside the same boundaries when the time comes.
 
-ADMIN_KEY, LLM_API_KEY, LLM_BASE_URL, LLM_MODEL. See `.env.example`.
+## Non-goals (for the near-term sprint and the core architecture)
+
+- Full research engine, video generation, paywall, advising, or custody features.
+- Training models from scratch or deep ML infrastructure.
+- Locking content or data into any single frontend framework or third-party page builder.
+
+## Current architecture
+
+```
+React (Vite) frontend
+        |
+        |  HTTP only to our backend
+        v
+FastAPI backend
+  • Proxy + in-memory TTL cache
+  • Owns all external calls (Mempool.space, Blockchain.info, Bitnodes, CoinGecko, …)
+  • Future: content endpoints, agent orchestration, node RPC
+        |
+        v
+External data sources / future content store / future node
+```
+
+- Frontend is display and interaction only.
+- Backend is the sole owner of external data, caching, and any enrichment.
+- All six core metrics, polling, stale handling, and the supply-line pulse already follow this split.
+
+## Boundaries and data ownership
+
+| Concern                    | Owner          | Notes |
+|---------------------------|----------------|-------|
+| Live network metrics      | Backend        | Cached; frontend only renders |
+| Educational tooltips      | Frontend (static) | Can later move to content endpoint |
+| Intro / static copy       | Frontend       | Easy to externalize later |
+| Future articles / stories | Backend + content store | Frontend fetches via same API style |
+| Auth / paywall (years out)| Separate service or backend module | Must not leak into metric paths |
+| Research agent (later)    | Backend service | Writes into the content store; frontend stays unaware of generation method |
+
+### Freshness contract
+
+Any metric endpoint may add two optional fields:
+- `updated`: unix seconds when the value was actually read from its source. The frontend shows this time when present.
+- `stale: true`: the source is down and this is the last known real value. The frontend marks the card stale and says so.
+
+The backend never serves an invented or hard-coded value. With no real value available it returns an error (e.g. 503).
+
+## Upgrade paths
+
+- Swap public APIs for a self-hosted Bitcoin node: change only backend data sources; frontend contract unchanged.
+- Add “Bitcoin in the Wild” style articles: new backend endpoint(s) that return markdown or structured records; frontend adds a simple reader. This is the intended first prototype of the research surface.
+- Introduce an LLM-backed research loop: agent lives behind the backend, produces the same article records, optionally with retrieval over a small corpus and basic evals. Frontend and metric paths remain untouched.
+- Multi-decade changes: new major components attach as additional backend services or sibling services. The frontend data layer and the metric API stay stable.
+
+## Site structure (added 2026-12-05)
+
+Multi-page site with a shared header and footer, served at **franklinwoodard.com**. Client-side routing in the React frontend.
+
+| Route | Page | Data |
+|---|---|---|
+| `/` | Home: intro, chain strip, live metrics, latest articles (`/network` redirects here) | metric endpoints (`/api/hashrate`, `/api/supply`, …), their history, `/api/blocks/recent` (#12), `/api/articles` |
+| `/articles` | Article index | `/api/articles` |
+| `/articles/:slug` | Article reader (with embedded live metric boxes) | `/api/articles/{slug}`, metrics |
+| `/about` | About (later) | static |
+
+Why multi-page: articles need their own URLs to be shared, linked and indexed, and later sections (`/learn`, etc.) can be added without a redesign. Search-engine prerendering of article pages is a later concern; it does not change these boundaries.
+
+New backend requirement: store ~30 days of history per metric (e.g. SQLite) and serve it alongside each existing metric endpoint, e.g. `GET /api/hashrate/history?days=30`. The frontend still never calls external sources.
+
+Visual rules live in `docs/design.md`.
+
+## Recent blocks endpoint (#12)
+
+`GET /api/blocks/recent?limit=8` (clamped 1–14). Returns newest-last list with height, timestamp, interval (may be null or negative), tx_count, weight, fees_sats, subsidy_sats (computed from height), pool. Short cache; stale/503 contract applies.
+
+## Article generation flow (#17)
+
+Admin-key protected:
+- `POST /api/articles/generate` — structured LLM + eval + critic → pending draft
+- `GET /api/articles/pending` — list drafts
+- `POST /api/articles/reject` — discard draft
+- `POST /api/articles/approve` — re-check + human gate → published (ai_assisted: true)
+
+## Relation to the larger vision
+
+The dashboard is the first concrete piece of the Bitcoin suite. Its architecture already satisfies the long-term constraint (clear boundaries, upgradeable without rewrites). The research-engine prototype (short educational articles) and any later hireability-focused LLM work attach at the backend/content layer. No change to the current dashboard architecture is required.
+
+## Decision
+
+Keep the existing frontend/backend split. Document it here. All near-term additions (article prototype, small RAG or agent experiments) must respect the boundary: frontend never calls external or LLM APIs directly; backend owns data and generation.
+
+## Consequences
+
+- Positive: easy to reason about, test, and hand to other models for review; supports both the educational mission and later AI-native portfolio work.
+- Negative: slightly more boilerplate for simple static content (acceptable).
+
+---
+*This record is the source of truth for architectural boundaries. Update it when a boundary changes.*

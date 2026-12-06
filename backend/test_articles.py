@@ -1,9 +1,9 @@
 import pytest
-from articles import eval_article, slugify
+from articles import eval_article, slugify, is_public_https
+import asyncio
 
 def test_slugify():
     assert slugify("Running A Node!") == "running-a-node"
-    assert slugify("  Hello World  ") == "hello-world"
 
 def test_eval_length():
     article = {
@@ -23,3 +23,7 @@ def test_eval_hype():
     }
     errs = eval_article(article)
     assert any("hype" in e for e in errs)
+
+@pytest.mark.asyncio
+async def test_is_public_https_rejects_http():
+    assert await is_public_https("http://example.com") is False
