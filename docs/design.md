@@ -98,6 +98,8 @@ Implemented with CSS custom-property animations only (no per-frame JS, no animat
 
 **Live metric box (inside articles)**: a secondary-style card embedding one live figure with a link back to `/network`. Ties articles to the data.
 
+**AI disclosure (article reader)**: when an article has `ai_assisted: true`, a disclosure line under the meta row reads "Drafted with AI, fact-checked and approved by Franklin Woodard." It sits above any composite/notes disclosure and is never hidden.
+
 **Pull quote**: 24px italic, 2px `--accent` left rule.
 
 **Footer**: top border; data sources credited left, © right.
