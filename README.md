@@ -4,9 +4,7 @@ A full-stack, educational Bitcoin network dashboard displaying live blockchain d
 
 ## Current Status
 
-Live data for the six core network metrics with backend TTL caching, frontend polling, last-updated times, and stale indicators. Earthy muted UI (#EBDAC3 / #BCD6AC) with educational tooltips on Hashrate (PoW), Node Count (Consensus), and Block Height (Immutability).
-
-Next: block height pulse animation, DCA calculator, Bitcoin in the Wild stories.
+Multi-page site (home, network, articles, article reader, about) built to the design system in `docs/design.md`. Live data for six network metrics with backend caching, a single shared frontend poller, last-updated times and stale indicators. Explainers for every metric. Article prototype and 30-day metric history are in progress (see open issues).
 
 ## Tech Stack
 
@@ -42,13 +40,19 @@ npm run dev
 
 Frontend runs at `http://localhost:5173`
 
+The frontend talks only to the backend. Point it somewhere other than `http://127.0.0.1:8000` with `VITE_API_URL` (e.g. in `frontend/.env.local`).
+
+**Deploying:** the frontend uses client-side routing, so the host must serve `index.html` for every path (an "SPA rewrite"). The backend's CORS allowlist must include the production origin.
+
 ## Roadmap
 
 - [x] Live data fetching for core metrics
 - [x] Hardened data layer (caching, polling, graceful degradation)
 - [x] Educational tooltips (Proof of Work, Consensus, Immutability)
-- [ ] Block height pulse animation on new block detection
+- [x] New-block pulse on the supply figure
+- [x] Design system and multi-page layout (`docs/design.md`)
+- [ ] 30-day metric history and sparklines
+- [ ] Bitcoin in the Wild articles
 - [ ] DCA Investment Calculator (Geometric Brownian Motion model)
-- [ ] Bitcoin in the Wild — real-world sovereignty stories
 - [ ] Light mode toggle
-- [ ] Deployment
+- [ ] Deployment to franklinwoodard.com
