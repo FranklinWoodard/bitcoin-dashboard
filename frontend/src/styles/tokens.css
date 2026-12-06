@@ -15,6 +15,11 @@
   --link-hover: #F09A75;
   --chart-secondary: #6E8FAE;
   --prose: #DDE3E8;
+  --event-block: #6FA58A;  /* "a block arrived" only; never for up/down changes */
+  --wave-rgb: 127, 160, 192;   /* --label as RGB, for the replay wave */
+  --event-rgb: 111, 165, 138;  /* --event-block as RGB, for the block wave */
+  --accent-rgb: 184, 92, 56;
+  --link-rgb: 224, 131, 92;
   --overlay: rgba(21, 24, 27, 0.85);
 
   /* Type */

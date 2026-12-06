@@ -23,7 +23,7 @@ export default function LiveMetricBox({ id }) {
           <span className="metric-sub">{v?.sub ?? `Updated ${fmtTime(m.updatedAt)}`}</span>
         )}
       </div>
-      <Link to="/network">See all network data →</Link>
+      <Link to="/">See all network data →</Link>
     </aside>
   )
 }

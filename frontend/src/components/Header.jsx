@@ -1,9 +1,9 @@
 import Link from "./Link"
 import { useMetrics } from "../lib/metrics"
 import { fmtInt } from "../lib/format"
+import { triggerWave } from "../lib/wave"
 
 const NAV = [
-  { to: "/network", label: "Network", match: p => p === "/" || p.startsWith("/network") },
   { to: "/articles", label: "Articles", match: p => p.startsWith("/articles") },
   { to: "/about", label: "About", match: p => p.startsWith("/about") },
 ]
@@ -25,12 +25,13 @@ export default function Header({ path }) {
             <Link key={n.to} to={n.to} aria-current={n.match(path) ? "page" : undefined}>{n.label}</Link>
           ))}
         </nav>
-        <div className="live" aria-live="polite">
+        {/* Hidden extra: the live indicator replays the block wave. Client-only, spam-friendly. */}
+        <button type="button" className="live" onClick={() => triggerWave("replay")} aria-label="Replay the block wave">
           <span className={`live-dot ${live ? "is-live" : "is-stale"}`} aria-hidden="true" />
           <span className="num">
             {h.data ? `${live ? "Live" : "Reconnecting"} · block ${fmtInt(h.data.blockHeight)}` : "Connecting…"}
           </span>
-        </div>
+        </button>
       </div>
     </header>
   )

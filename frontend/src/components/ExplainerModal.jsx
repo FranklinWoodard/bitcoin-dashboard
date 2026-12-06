@@ -3,13 +3,18 @@ import { useEffect, useRef } from "react"
 export default function ExplainerModal({ explainer, onClose }) {
   const closeRef = useRef(null)
 
+  const isOpen = Boolean(explainer)
+
   useEffect(() => {
-    if (!explainer) return
-    closeRef.current?.focus()
+    if (isOpen) closeRef.current?.focus()
+  }, [isOpen])
+
+  useEffect(() => {
+    if (!isOpen) return
     const onKey = e => e.key === "Escape" && onClose()
     document.addEventListener("keydown", onKey)
     return () => document.removeEventListener("keydown", onKey)
-  }, [explainer, onClose])
+  }, [isOpen, onClose])
 
   if (!explainer) return null
   return (
@@ -25,7 +30,8 @@ export default function ExplainerModal({ explainer, onClose }) {
           <h2 id="explainer-title">{explainer.title}</h2>
           <button ref={closeRef} className="icon-button" onClick={onClose} aria-label="Close">×</button>
         </div>
-        <p>{explainer.body}</p>
+        {(explainer.paragraphs ?? [explainer.body]).map((t, i) => <p key={i}>{t}</p>)}
+        {explainer.note && <p className="modal-note">{explainer.note}</p>}
       </div>
     </div>
   )
