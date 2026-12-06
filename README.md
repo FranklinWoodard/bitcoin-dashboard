@@ -42,6 +42,59 @@ Frontend runs at `http://localhost:5173`
 
 The frontend talks only to the backend. Point it somewhere other than `http://127.0.0.1:8000` with `VITE_API_URL` (e.g. in `frontend/.env.local`).
 
+**Configuration:** the backend reads these environment variables (names in `.env.example`; never commit real values):
+
+| Variable | Needed for | Notes |
+|---|---|---|
+| `ADMIN_KEY` | Article admin endpoints | Any long random string. If unset, all admin endpoints refuse requests. |
+| `LLM_API_KEY` | Article generation | Key for an OpenAI-compatible chat API. |
+| `LLM_BASE_URL` | Article generation | Defaults to `https://api.openai.com/v1`. |
+| `LLM_MODEL` | Article generation | Defaults to `gpt-4o-mini`. |
+
+The backend doesn't read `.env` files itself. Copy `.env.example` to `.env`, fill it in, and load it into the shell before starting:
+```bash
+cp .env.example .env            # then edit .env
+set -a; source .env; set +a     # from the repo root
+cd backend && uvicorn main:app --reload
+```
+
+**Tests:**
+```bash
+cd backend
+pip install -r requirements-dev.txt
+pytest
+```
+No network access is needed: data sources, DNS and the LLM are faked.
+
+### Publishing an article
+
+Articles are drafted by an LLM, checked automatically (format, length, hype words, live-figure markers, sources that actually resolve), reviewed by a second "critic" LLM call, and published **only** when you approve them. Published articles show "Drafted with AI, fact-checked and approved by Franklin Woodard."
+
+```bash
+KEY="$ADMIN_KEY"; API=http://127.0.0.1:8000
+
+# 1. Generate a draft (prints draft_id, the article, eval_errors and critic notes)
+curl -s -X POST $API/api/articles/generate -H "X-Admin-Key: $KEY" \
+  -H "Content-Type: application/json" -d '{"prompt": "How the difficulty adjustment works"}'
+
+# 2. List drafts waiting for review (drafts expire after 14 days)
+curl -s $API/api/articles/pending -H "X-Admin-Key: $KEY"
+
+# 3a. Approve: re-runs every check; refuses if any fail
+curl -s -X POST $API/api/articles/approve -H "X-Admin-Key: $KEY" \
+  -H "Content-Type: application/json" -d '{"draft_id": "abcd1234"}'
+
+# 3b. ...or publish despite content-check failures (recorded as "overridden"; format errors still refuse)
+curl -s -X POST $API/api/articles/approve -H "X-Admin-Key: $KEY" \
+  -H "Content-Type: application/json" -d '{"draft_id": "abcd1234", "override": true}'
+
+# 3c. ...or discard it
+curl -s -X POST $API/api/articles/reject -H "X-Admin-Key: $KEY" \
+  -H "Content-Type: application/json" -d '{"draft_id": "abcd1234"}'
+```
+
+Drafts and published articles are stored in `backend/data/` (gitignored). On a hosted server that folder needs a persistent disk, or articles are lost on redeploy.
+
 **Deploying:** the frontend uses client-side routing, so the host must serve `index.html` for every path (an "SPA rewrite"). The backend's CORS allowlist must include the production origin.
 
 ## Roadmap
