@@ -16,6 +16,7 @@ ARTICLES_PATH.parent.mkdir(exist_ok=True)
 HYPE_WORDS = {"revolution", "moon", "guaranteed", "to the moon", "get rich", "lambo"}
 ALLOWED_METRICS = {"hashrate", "difficulty", "adjustment", "height", "nodes", "supply"}
 SLUG_RE = re.compile(r"^[a-z0-9-]{3,80}$")
+DRAFT_TTL = 14 * 86400
 
 def slugify(text: str) -> str:
     s = text.lower().strip()
@@ -74,6 +75,18 @@ def load_pending() -> dict:
 def save_pending(pending: dict):
     _atomic_write(PENDING_PATH, json.dumps(pending, indent=2))
 
+def expire_old_drafts():
+    pending = load_pending()
+    now = int(time.time())
+    changed = False
+    for did in list(pending.keys()):
+        if now - pending[did].get("created", 0) > DRAFT_TTL:
+            pending.pop(did, None)
+            changed = True
+    if changed:
+        save_pending(pending)
+    return pending
+
 def eval_article(article: dict) -> list[str]:
     errors = []
     try:
@@ -97,12 +110,19 @@ def eval_article(article: dict) -> list[str]:
     return errors
 
 async def check_sources(article: dict) -> list[str]:
+    # Hardening notes (full private-IP rejection + redirect re-check to be expanded):
+    # - https only
+    # - reject obvious private hosts in URL string for now
     errors = []
-    async with httpx.AsyncClient(timeout=5.0, follow_redirects=True) as client:
+    private_markers = ("127.0.0.1", "localhost", "10.", "192.168.", "169.254.", "172.16.", "172.17.", "172.18.", "172.19.", "172.2", "172.3")
+    async with httpx.AsyncClient(timeout=5.0, follow_redirects=True, max_redirects=3) as client:
         for s in article.get("sources", []):
             url = str(s.get("url", ""))
             if not url.startswith("https://"):
                 errors.append(f"source must be https: {url}")
+                continue
+            if any(m in url.lower() for m in private_markers):
+                errors.append(f"source host looks private: {url}")
                 continue
             try:
                 r = await client.head(url)
@@ -181,6 +201,7 @@ class DraftNotFound(Exception):
     pass
 
 async def generate_draft(prompt: str) -> dict:
+    expire_old_drafts()
     raw = await generate_structured(prompt)
     if "slug" in raw:
         raw["slug"] = slugify(raw["slug"])
@@ -207,6 +228,7 @@ async def generate_draft(prompt: str) -> dict:
     }
 
 async def approve_draft(draft_id: str, override: bool = False) -> dict:
+    expire_old_drafts()
     pending = load_pending()
     if draft_id not in pending:
         raise DraftNotFound("draft not found")
@@ -237,3 +259,16 @@ async def approve_draft(draft_id: str, override: bool = False) -> dict:
     pending.pop(draft_id, None)
     save_pending(pending)
     return article
+
+def list_pending() -> list[dict]:
+    expire_old_drafts()
+    pending = load_pending()
+    return [{"draft_id": k, **v} for k, v in pending.items()]
+
+def reject_draft(draft_id: str) -> bool:
+    pending = load_pending()
+    if draft_id not in pending:
+        return False
+    pending.pop(draft_id)
+    save_pending(pending)
+    return True
