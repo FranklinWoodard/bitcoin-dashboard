@@ -1,29 +1,28 @@
-// Explainer copy for each metric. Moved unchanged from the old App.jsx.
-// TODO(content): several lines are advocacy rather than explanation, and some
-// figures are unsourced ("over 40% renewable"). Rewrite to the AGENTS.md tone.
+// Explainer copy for each metric. Tone (AGENTS.md): explain what the figure is,
+// why it matters, and what it doesn't tell you. No advocacy, no unsourced figures.
 export const EXPLAINERS = {
   hashrate: {
     title: "What is hashrate?",
-    body: "Bitcoin is secured by physics. Every 10 minutes, miners worldwide burn real electricity competing to add the next block of transactions. There are no shortcuts — only raw computation. The energy securing this network rivals the power consumption of entire countries, and over 40% comes from renewable sources. To rewrite Bitcoin's history, an attacker would need to outpace this entire global effort simultaneously. The cost makes it practically impossible. Honesty isn't enforced by law — it's enforced by math."
+    body: "Hashrate is the total computing power miners are pointing at Bitcoin, measured in guesses per second. Miners race to find a valid block by trial and error; the more guesses the network makes, the more expensive it would be for anyone to overpower it and rewrite recent history. A higher hashrate means more security, and also more electricity used. This figure is an estimate: no one counts machines directly, so it is inferred from how quickly blocks are being found.",
   },
   difficulty: {
     title: "How does difficulty work?",
-    body: "Mining difficulty automatically adjusts every 2,016 blocks (roughly every two weeks) to keep the average time between blocks at about 10 minutes. When more miners join and blocks arrive faster, difficulty rises. When miners leave and blocks slow down, difficulty falls. The network stays predictable no matter how many people are mining."
+    body: "Difficulty sets how hard it is to find a valid block. Every 2,016 blocks (about two weeks), every node recalculates it from how long those blocks actually took, aiming for one block every ten minutes on average. If blocks came faster, difficulty rises; if slower, it falls. Each adjustment is limited to a factor of four in either direction. No person or company decides it: each node runs the same rule on the same public data.",
   },
   adjustment: {
     title: "Why does the next adjustment matter?",
-    body: "The upcoming difficulty change shows the network correcting itself in real time. A positive adjustment means hashrate has been rising; a negative one means it has been falling. Either way, the protocol is steering block times back toward 10 minutes. This self-correcting mechanism is one of the clearest signs of a healthy, adaptive system."
+    body: "This is a running estimate of the next difficulty change, based on how fast blocks have arrived since the last one. Positive means blocks have been coming faster than every ten minutes, usually because more mining power joined; negative means slower. It shifts as blocks arrive and only becomes final at the end of the 2,016-block period. It's a window into whether mining capacity is growing or shrinking right now.",
   },
   height: {
-    title: "Why can't history be rewritten?",
-    body: "Every block in Bitcoin's history contains a fingerprint of the block before it. Alter a single past transaction and the fingerprint breaks — invalidating every block that followed, requiring an impossible amount of recomputation to fix. The result: Bitcoin is a permanent, transparent record of truth. No bank can freeze it. No government can quietly edit it. No corporation can reverse it. Hundreds of thousands of blocks. Over 15 years. Zero reversals."
+    title: "Why can’t history be rewritten?",
+    body: "Block height is the number of blocks added since Bitcoin started in 2009. Each block includes a fingerprint (hash) of the one before it, so changing an old transaction would break every block after it. To make the change stick, someone would have to redo the work for all those blocks and then outpace the rest of the network. That's possible in principle for whoever controls most of the hashrate, but the cost grows with every block added on top, which is why older transactions are treated as settled.",
   },
   nodes: {
     title: "What is a node?",
-    body: "No company runs Bitcoin. No government controls it. Over 20,000 full nodes — run by individuals around the world who believe in financial sovereignty — each hold a complete copy of every transaction ever made. Every node independently enforces the same rules. There's no headquarters to raid, no CEO to pressure, no server to shut down. The network exists because individuals choose to run it. That's not a bug — it's the point."
+    body: "A node is a computer running Bitcoin software that keeps a copy of the ledger and checks every block and transaction against the rules itself. If a block breaks the rules, the node rejects it, whoever produced it. This count covers only nodes that accept incoming connections and can be reached by the crawler (Bitnodes). Many more run privately and aren't counted, so treat it as a floor, not a total.",
   },
   supply: {
     title: "Why is the supply fixed?",
-    body: "Bitcoin has a hard cap of 21 million coins. No central bank, government, or company can create more. New coins are issued only as a reward to miners, and that reward halves roughly every four years. The last bitcoin will be mined around the year 2140. The circulating supply you see is the amount that has already been issued; the rest is still locked in the protocol."
-  }
+    body: "New bitcoin are created only as a reward to the miner of each block. That reward halves every 210,000 blocks (roughly every four years), so issuance shrinks over time and stops around the year 2140, just under 21 million coins in total. The limit is part of the rules every node enforces; changing it would require most of the network to adopt different software. Some issued coins are known to be lost for good, so the amount actually usable is lower than this figure.",
+  },
 }
