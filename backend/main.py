@@ -9,15 +9,6 @@ from storage import write_point, get_history, prune_old
 
 METRICS = ["hashrate", "miningdifficulty", "difficulty", "blockheight", "nodes", "supply"]
 
-app = FastAPI(title="Bitcoin Network Dashboard API")
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["http://localhost:5173"],
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
 _cache: dict[str, tuple[float, Any]] = {}
 _last_nodes: dict | None = None
 
@@ -51,7 +42,6 @@ async def fetch_text(url: str, timeout: float = 10.0):
             raise HTTPException(status_code=502, detail=f"Upstream error: {str(e)}")
 
 async def sample_once():
-    """Background sampler — writes current values when available."""
     try:
         data = await fetch_json("https://mempool.space/api/v1/mining/hashrate/3d")
         write_point("hashrate", data["currentHashrate"])
@@ -98,7 +88,6 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Bitcoin Network Dashboard API", lifespan=lifespan)
 
-# Re-add middleware after re-creating app with lifespan
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173"],
