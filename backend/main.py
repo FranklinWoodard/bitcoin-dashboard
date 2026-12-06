@@ -23,7 +23,7 @@ ADMIN_KEY = os.environ.get("ADMIN_KEY")
 
 _cache: dict[str, tuple[float, Any]] = {}
 _last_nodes: dict | None = None
-_last_blocks: dict[int, dict] = {}  # last good response per limit, for the stale fallback
+_last_blocks: dict[int, dict] = {}
 
 def cache_get(key: str):
     if key in _cache:
@@ -77,8 +77,8 @@ async def sample_once():
     except Exception as e:
         log.warning("blockheight sample failed: %s", e)
     try:
-        data = await fetch_json("https://bitnodes.io/api/v1/snapshots/?limit=1", timeout=8.0)
-        write_point("nodes", float(data["results"][0]["total_nodes"]))
+        data = await fetch_json("https://btcnodes.io/api/v1/snapshots/latest/", timeout=8.0)
+        write_point("nodes", float(data["total_nodes"]))
     except Exception as e:
         log.warning("nodes sample failed: %s", e)
     try:
@@ -167,8 +167,8 @@ async def get_nodes():
     if cached:
         return cached
     try:
-        data = await fetch_json("https://bitnodes.io/api/v1/snapshots/?limit=1", timeout=8.0)
-        result = {"nodeCount": data["results"][0]["total_nodes"], "updated": int(time.time())}
+        data = await fetch_json("https://btcnodes.io/api/v1/snapshots/latest/", timeout=8.0)
+        result = {"nodeCount": data["total_nodes"], "updated": int(time.time())}
         _last_nodes = result
         cache_set("nodes", result, 600)
         return result
@@ -205,8 +205,6 @@ async def recent_blocks(limit: int = Query(8, ge=1, le=14)):
     cached = cache_get(cache_key)
     height_cached = cache_get("blockheight")
     tip = height_cached.get("blockHeight") if height_cached else None
-    # A cached stale response (upstream down) is served for its 30s TTL even if a
-    # newer tip is known, so an outage doesn't send every request upstream.
     if cached and (cached.get("stale") or cache_is_fresh(cached, tip)):
         return cached
     try:
