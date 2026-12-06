@@ -90,11 +90,11 @@ Scale (px):
 
 **Chain strip (home, between the intro and the metric cards)**: the last 8 blocks, oldest left, newest right (tagged LATEST). Tile: time since previous block (mono, small, top; negative intervals shown as-is), **block height** (22px, the main figure), `N tx · F% full` (bottom). A fill rises from the bottom by fullness (`--accent` at 27% with a `--link` top edge). Selected tile: `--label` ring. On a new block the row shifts left one slot and the new tile slides in from the right (0.7s). Clicking a tile shows a detail panel: height, pool, time found, transactions, fullness, and a reward bar (new coins in `--chart-secondary`, fees in `--accent`). Selection follows the newest block unless the user picked an older one.
 
-**Background block wave**: a static grid of faint block outlines (30 columns, 12 on phones) behind the top of every page, fading out downward. A wave of lit edges sweeps right to left (~1s across, 1.5–1.8s per column):
+**Background block wave**: a static grid of faint block outlines (30 columns, 12 on phones) behind the top of every page, fading out downward. A soft-edged band of lit outlines sweeps right to left across it (1.7s; 1.9s for green):
 - **green** (`--event-block`) when a new block arrives;
 - **blue** (`--label`) when the header's live indicator is clicked: a hidden, deliberately spam-friendly replay. Up to 4 blue and 2 green waves overlap; it makes no network requests.
 
-Implemented with CSS custom-property animations only (no per-frame JS, no animated blur or shadows), so idle cost is zero.
+Implementation: the grid is one pre-drawn SVG image, and each wave is a band that slides over it revealing a "lit" copy of the same image. Only `transform` animates, so the GPU compositor runs it with no per-frame recalculation or repainting, and idle cost is zero. No blurred shadows or filters.
 
 **Live metric box (inside articles)**: a secondary-style card embedding one live figure with a link back to `/network`. Ties articles to the data.
 
