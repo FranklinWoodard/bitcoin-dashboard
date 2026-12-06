@@ -9,7 +9,11 @@ import secrets
 import logging
 from typing import Any
 from storage import write_point, get_history, prune_old
-from articles import load_articles, generate_draft, approve_draft, DraftNotFound
+from blocks import build_recent_blocks, cache_is_fresh
+from articles import (
+    load_articles, generate_draft, approve_draft, DraftNotFound,
+    list_pending, reject_draft
+)
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("bitcoin-dashboard")
@@ -19,7 +23,7 @@ ADMIN_KEY = os.environ.get("ADMIN_KEY")
 
 _cache: dict[str, tuple[float, Any]] = {}
 _last_nodes: dict | None = None
-_last_blocks: dict | None = None
+_last_blocks: dict[int, dict] = {}  # last good response per limit, for the stale fallback
 
 def cache_get(key: str):
     if key in _cache:
@@ -49,12 +53,6 @@ async def fetch_text(url: str, timeout: float = 10.0):
             return response.text
         except Exception as e:
             raise HTTPException(status_code=502, detail=f"Upstream error: {str(e)}")
-
-def subsidy_sats(height: int) -> int:
-    halvings = height // 210_000
-    if halvings >= 64:
-        return 0
-    return (50 * 100_000_000) >> halvings
 
 async def sample_once():
     try:
@@ -203,46 +201,24 @@ async def metric_history(metric: str, days: int = 30):
 
 @app.get("/api/blocks/recent")
 async def recent_blocks(limit: int = Query(8, ge=1, le=14)):
-    global _last_blocks
     cache_key = f"blocks_recent:{limit}"
     cached = cache_get(cache_key)
     height_cached = cache_get("blockheight")
     tip = height_cached.get("blockHeight") if height_cached else None
-    cached_tip = cached["blocks"][-1]["height"] if cached and cached.get("blocks") else None
-    if cached and (tip is None or cached_tip is None or tip <= cached_tip):
+    # A cached stale response (upstream down) is served for its 30s TTL even if a
+    # newer tip is known, so an outage doesn't send every request upstream.
+    if cached and (cached.get("stale") or cache_is_fresh(cached, tip)):
         return cached
     try:
         raw = await fetch_json("https://mempool.space/api/v1/blocks")
-        take = min(len(raw), limit + 1)
-        selected = list(reversed(raw[:take]))
-        blocks = []
-        for i, b in enumerate(selected):
-            prev_ts = selected[i - 1]["timestamp"] if i > 0 else None
-            interval = (b["timestamp"] - prev_ts) if prev_ts is not None else None
-            extras = b.get("extras", {}) or {}
-            pool = extras.get("pool") or {}
-            blocks.append({
-                "height": b["height"],
-                "timestamp": b["timestamp"],
-                "interval": interval,
-                "tx_count": b.get("tx_count", 0),
-                "weight": b.get("weight", 0),
-                "fees_sats": extras.get("totalFees", 0),
-                "subsidy_sats": subsidy_sats(b["height"]),
-                "pool": {
-                    "name": pool.get("name") or "Unknown",
-                    "slug": pool.get("slug") or "unknown"
-                }
-            })
-        if len(blocks) > limit:
-            blocks = blocks[-limit:]
-        result = {"updated": int(time.time()), "blocks": blocks}
-        _last_blocks = result
+        result = {"updated": int(time.time()), "blocks": build_recent_blocks(raw, limit)}
+        _last_blocks[limit] = result
         cache_set(cache_key, result, 30)
         return result
     except Exception:
-        if _last_blocks:
-            stale = {**_last_blocks, "stale": True}
+        last = _last_blocks.get(limit)
+        if last:
+            stale = {**last, "stale": True}
             cache_set(cache_key, stale, 30)
             return stale
         raise HTTPException(status_code=503, detail="Recent blocks unavailable")
@@ -313,3 +289,23 @@ async def approve_article(
     except Exception as e:
         log.exception("approve failed")
         raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/api/articles/pending")
+async def get_pending(x_admin_key: str | None = Header(default=None)):
+    if not ADMIN_KEY or not x_admin_key or not secrets.compare_digest(x_admin_key, ADMIN_KEY):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    return list_pending()
+
+@app.post("/api/articles/reject")
+async def reject_article(
+    x_admin_key: str | None = Header(default=None),
+    body: dict = Body(default={})
+):
+    if not ADMIN_KEY or not x_admin_key or not secrets.compare_digest(x_admin_key, ADMIN_KEY):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    draft_id = body.get("draft_id", "").strip()
+    if not draft_id:
+        raise HTTPException(status_code=400, detail="draft_id required")
+    if not reject_draft(draft_id):
+        raise HTTPException(status_code=404, detail="draft not found")
+    return {"status": "rejected", "draft_id": draft_id}

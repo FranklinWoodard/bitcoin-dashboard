@@ -1,11 +1,15 @@
+import asyncio
+import ipaddress
 import json
 import os
 import re
+import socket
 import time
 import uuid
 from datetime import date
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit, urljoin
 import httpx
 from pydantic import BaseModel, HttpUrl, ValidationError, field_validator
 
@@ -16,6 +20,7 @@ ARTICLES_PATH.parent.mkdir(exist_ok=True)
 HYPE_WORDS = {"revolution", "moon", "guaranteed", "to the moon", "get rich", "lambo"}
 ALLOWED_METRICS = {"hashrate", "difficulty", "adjustment", "height", "nodes", "supply"}
 SLUG_RE = re.compile(r"^[a-z0-9-]{3,80}$")
+DRAFT_TTL = 14 * 86400
 
 def slugify(text: str) -> str:
     s = text.lower().strip()
@@ -74,6 +79,40 @@ def load_pending() -> dict:
 def save_pending(pending: dict):
     _atomic_write(PENDING_PATH, json.dumps(pending, indent=2))
 
+def expire_old_drafts():
+    pending = load_pending()
+    now = int(time.time())
+    changed = False
+    for did in list(pending.keys()):
+        if now - pending[did].get("created", 0) > DRAFT_TTL:
+            pending.pop(did, None)
+            changed = True
+    if changed:
+        save_pending(pending)
+    return pending
+
+async def _resolve(host: str, port: int) -> list[str]:
+    infos = await asyncio.get_running_loop().getaddrinfo(host, port)
+    return [info[4][0] for info in infos]
+
+async def is_public_https(url: str) -> bool:
+    """True only for https URLs whose host resolves exclusively to public IPs.
+
+    Guards check_sources against server-side requests to private, loopback or
+    link-local addresses (e.g. cloud metadata at 169.254.169.254).
+    """
+    p = urlsplit(url)
+    if p.scheme != "https" or not p.hostname:
+        return False
+    try:
+        addresses = await _resolve(p.hostname, p.port or 443)
+    except (socket.gaierror, OSError):
+        return False
+    try:
+        return bool(addresses) and all(ipaddress.ip_address(a).is_global for a in addresses)
+    except ValueError:
+        return False
+
 def eval_article(article: dict) -> list[str]:
     errors = []
     try:
@@ -96,20 +135,44 @@ def eval_article(article: dict) -> list[str]:
         errors.append("composite disclosure missing")
     return errors
 
+MAX_REDIRECTS = 3
+
+async def _final_status(client, method: str, url: str) -> tuple[int, str, str | None]:
+    """Request url, following up to MAX_REDIRECTS redirects by hand so every hop is
+    re-checked with is_public_https. GET is streamed: only the status is read.
+    Returns (status, final_url, error_or_None)."""
+    status = 0
+    for _ in range(MAX_REDIRECTS + 1):
+        if method == "HEAD":
+            r = await client.head(url)
+            status, location, redirect = r.status_code, r.headers.get("location"), r.is_redirect
+        else:
+            async with client.stream("GET", url) as r:
+                status, location, redirect = r.status_code, r.headers.get("location"), r.is_redirect
+        if not redirect:
+            return status, url, None
+        url = urljoin(url, location or "")
+        if not await is_public_https(url):
+            return status, url, f"redirect to non-public: {url}"
+    return status, url, f"too many redirects: {url}"
+
 async def check_sources(article: dict) -> list[str]:
     errors = []
-    async with httpx.AsyncClient(timeout=5.0, follow_redirects=True) as client:
+    async with httpx.AsyncClient(timeout=5.0, follow_redirects=False) as client:
         for s in article.get("sources", []):
             url = str(s.get("url", ""))
-            if not url.startswith("https://"):
-                errors.append(f"source must be https: {url}")
+            if not await is_public_https(url):
+                errors.append(f"source not public https: {url}")
                 continue
             try:
-                r = await client.head(url)
-                if r.status_code >= 400:
-                    r = await client.get(url)
-                if r.status_code >= 400:
-                    errors.append(f"source unreachable: {url}")
+                status, final, err = await _final_status(client, "HEAD", url)
+                # Many sites reject HEAD (403/405) but serve GET fine.
+                if err is None and status >= 400:
+                    status, final, err = await _final_status(client, "GET", url)
+                if err:
+                    errors.append(err)
+                elif status >= 400:
+                    errors.append(f"source unreachable ({status}): {final}")
             except Exception:
                 errors.append(f"source check failed: {url}")
     return errors
@@ -181,6 +244,7 @@ class DraftNotFound(Exception):
     pass
 
 async def generate_draft(prompt: str) -> dict:
+    expire_old_drafts()
     raw = await generate_structured(prompt)
     if "slug" in raw:
         raw["slug"] = slugify(raw["slug"])
@@ -207,6 +271,7 @@ async def generate_draft(prompt: str) -> dict:
     }
 
 async def approve_draft(draft_id: str, override: bool = False) -> dict:
+    expire_old_drafts()
     pending = load_pending()
     if draft_id not in pending:
         raise DraftNotFound("draft not found")
@@ -237,3 +302,16 @@ async def approve_draft(draft_id: str, override: bool = False) -> dict:
     pending.pop(draft_id, None)
     save_pending(pending)
     return article
+
+def list_pending() -> list[dict]:
+    expire_old_drafts()
+    pending = load_pending()
+    return [{"draft_id": k, **v} for k, v in pending.items()]
+
+def reject_draft(draft_id: str) -> bool:
+    pending = load_pending()
+    if draft_id not in pending:
+        return False
+    pending.pop(draft_id)
+    save_pending(pending)
+    return True
