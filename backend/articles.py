@@ -17,6 +17,12 @@ HYPE_WORDS = {"revolution", "moon", "guaranteed", "to the moon", "get rich", "la
 ALLOWED_METRICS = {"hashrate", "difficulty", "adjustment", "height", "nodes", "supply"}
 SLUG_RE = re.compile(r"^[a-z0-9-]{3,80}$")
 
+def slugify(text: str) -> str:
+    s = text.lower().strip()
+    s = re.sub(r"[^a-z0-9]+", "-", s)
+    s = s.strip("-")[:80]
+    return s or "article"
+
 class Source(BaseModel):
     title: str
     url: HttpUrl
@@ -33,12 +39,12 @@ class ArticleDraft(BaseModel):
     why_it_mattered: str
     notes: str = ""
 
-    @field_validator("slug")
+    @field_validator("slug", mode="before")
     @classmethod
     def slug_ok(cls, v: str) -> str:
-        v = v.strip().lower()
+        v = slugify(str(v))
         if not SLUG_RE.match(v):
-            raise ValueError("slug must match ^[a-z0-9-]{3,80}$")
+            raise ValueError("slug must match ^[a-z0-9-]{3,80}$ after slugify")
         return v
 
 def _atomic_write(path: Path, data: str):
@@ -74,7 +80,7 @@ def eval_article(article: dict) -> list[str]:
         ArticleDraft.model_validate(article)
     except ValidationError as e:
         errors.append(f"schema: {e.error_count()} validation errors")
-        return errors  # further checks need valid shape
+        return errors
     body = article.get("body", "")
     words = body.split()
     if len(words) < 200 or len(words) > 700:
@@ -83,7 +89,6 @@ def eval_article(article: dict) -> list[str]:
     for word in HYPE_WORDS:
         if re.search(rf"\b{re.escape(word)}\b", lower):
             errors.append(f"hype word: {word}")
-    # metric markers
     for m in re.findall(r"\{\{metric:([a-z]+)\}\}", body):
         if m not in ALLOWED_METRICS:
             errors.append(f"unknown metric marker: {m}")
@@ -96,8 +101,8 @@ async def check_sources(article: dict) -> list[str]:
     async with httpx.AsyncClient(timeout=5.0, follow_redirects=True) as client:
         for s in article.get("sources", []):
             url = str(s.get("url", ""))
-            if not url:
-                errors.append("source missing url")
+            if not url.startswith("https://"):
+                errors.append(f"source must be https: {url}")
                 continue
             try:
                 r = await client.head(url)
@@ -131,21 +136,20 @@ async def call_llm(messages: list[dict], temperature: float = 0.3) -> str:
         return r.json()["choices"][0]["message"]["content"]
 
 async def generate_structured(prompt: str) -> dict:
-    schema_prompt = f"""
+    schema_prompt = """
 You are writing a short, understated educational article about Bitcoin for skeptics.
 Return ONLY valid JSON with these exact keys:
 slug, title, summary, category (one of: explainer, in-the-wild, skeptic),
 published (YYYY-MM-DD), author, sources (array of {{title, url}}),
 body (Markdown, 300-600 words; only ## ### headings, paragraphs, - or 1. lists, > quotes, **bold**, *italic*, [links](https://...);
-may include a line that is only {{{{metric:NAME}}}} where NAME is hashrate|difficulty|adjustment|height|nodes|supply),
+may include a line that is only {{metric:NAME}} where NAME is hashrate|difficulty|adjustment|height|nodes|supply),
 why_it_mattered (one sentence), notes.
 
 No hype. No price talk. Cite real sources. Prefer primary sources.
 If composite, disclose in the first paragraph and notes.
 
 Topic:
-{prompt}
-"""
+""" + prompt
     content = await call_llm([{"role": "user", "content": schema_prompt}])
     return json.loads(content)
 
@@ -173,10 +177,16 @@ def _dedupe_slug(slug: str, existing: list[str]) -> str:
         i += 1
     return f"{slug}-{i}"
 
+class DraftNotFound(Exception):
+    pass
+
 async def generate_draft(prompt: str) -> dict:
     raw = await generate_structured(prompt)
+    # slugify early so later steps see the clean slug
+    if "slug" in raw:
+        raw["slug"] = slugify(raw["slug"])
     errors = eval_article(raw)
-    if not errors:
+    if not any(e.startswith("schema") for e in errors):
         errors.extend(await check_sources(raw))
     critic = await critic_pass(prompt, raw)
     draft_id = str(uuid.uuid4())[:8]
@@ -197,20 +207,29 @@ async def generate_draft(prompt: str) -> dict:
         "ready_for_approval": len(errors) == 0 and critic.get("pass") is True
     }
 
-def approve_draft(draft_id: str, override: bool = False) -> dict:
+async def approve_draft(draft_id: str, override: bool = False) -> dict:
     pending = load_pending()
     if draft_id not in pending:
-        raise ValueError("draft not found")
+        raise DraftNotFound("draft not found")
     item = pending[draft_id]
-    article = dict(item["article"])
-    errors = eval_article(article)
-    if errors and not override:
-        raise ValueError(f"eval failed: {errors}")
-    # server-owned fields
+    raw = dict(item["article"])
+    # always validate schema; override never skips this
+    try:
+        validated = ArticleDraft.model_validate(raw)
+        article = validated.model_dump(mode="json")
+    except ValidationError as e:
+        raise ValueError(f"schema invalid (override does not skip schema): {e.error_count()} errors")
+    # content checks (length, hype, sources, critic) can be overridden
+    errors = []
+    if not override:
+        errors = eval_article(article)
+        errors.extend(await check_sources(article))
+        if errors:
+            raise ValueError(f"eval failed: {errors}")
     article["published"] = date.today().isoformat()
     article["author"] = "Franklin Woodard"
     existing = [a.get("slug") for a in load_articles()]
-    article["slug"] = _dedupe_slug(article.get("slug", "article"), existing)
+    article["slug"] = _dedupe_slug(article["slug"], existing)
     if override:
         article["overridden"] = True
     article["approved_at"] = int(time.time())
