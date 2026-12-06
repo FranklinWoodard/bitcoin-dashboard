@@ -1,4 +1,4 @@
-import { Link } from "../lib/router"
+import Link from "./Link"
 import { categoryLabel } from "../lib/articles"
 import { fmtDate, readingMinutes } from "../lib/format"
 

@@ -1,4 +1,4 @@
-import { Link } from "../lib/router"
+import Link from "../components/Link"
 
 export default function NotFound() {
   return (
