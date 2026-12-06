@@ -9,7 +9,7 @@ import secrets
 import logging
 from typing import Any
 from storage import write_point, get_history, prune_old
-from articles import load_articles, generate_draft, approve_draft
+from articles import load_articles, generate_draft, approve_draft, DraftNotFound
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("bitcoin-dashboard")
@@ -251,8 +251,10 @@ async def approve_article(
     if not draft_id:
         raise HTTPException(status_code=400, detail="draft_id required")
     try:
-        article = approve_draft(draft_id, override=override)
+        article = await approve_draft(draft_id, override=override)
         return {"status": "approved", "article": article}
+    except DraftNotFound:
+        raise HTTPException(status_code=404, detail="draft not found")
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
