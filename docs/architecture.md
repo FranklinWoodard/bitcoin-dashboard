@@ -92,6 +92,10 @@ Admin-key protected:
 - `POST /api/articles/reject` — discard draft
 - `POST /api/articles/approve` — re-check + human gate → published (ai_assisted: true)
 
+Approval re-runs every check (schema, content rules, source reachability). `override: true` skips content rules only, never the schema, and is recorded on the article. Source checks only request https URLs whose host resolves to public IPs, follow at most 3 redirects with the same check on every hop, and read only the status line.
+
+**Storage (current decision):** drafts and published articles live in `backend/data/*.json` on the server (gitignored, atomic writes, corrupt files raise rather than reset). A hosted deploy needs a persistent volume. Moving published articles into the repo (reviewed like code) remains an open option.
+
 ## Relation to the larger vision
 
 The dashboard is the first concrete piece of the Bitcoin suite. Its architecture already satisfies the long-term constraint (clear boundaries, upgradeable without rewrites). The research-engine prototype (short educational articles) and any later hireability-focused LLM work attach at the backend/content layer. No change to the current dashboard architecture is required.
