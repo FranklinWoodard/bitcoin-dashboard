@@ -124,3 +124,44 @@ async def get_supply():
 @app.get("/health")
 async def health():
     return {"status": "ok", "cache_keys": list(_cache.keys())}
+
+# --- Article prototype (backend only) ---
+
+ARTICLES = [
+    {
+        "id": "node-runner-kenya",
+        "title": "Running a full node in Nairobi",
+        "summary": "A software developer keeps a complete copy of the Bitcoin ledger on a small computer at home.",
+        "body": "In Nairobi, a developer runs a full Bitcoin node on a refurbished mini-PC. The machine holds every transaction ever confirmed and checks each new block against the rules. When local payment apps occasionally freeze accounts, the node still relays and verifies without asking permission. The operator does not mine; the value is the independent copy of the ledger and the ability to broadcast transactions directly.",
+        "why_it_mattered": "An individual can enforce the same rules as every other participant without relying on a company or government server.",
+        "notes": "Based on public descriptions of personal node setups; no private details."
+    },
+    {
+        "id": "remittance-philippines",
+        "title": "Sending value across borders without a bank",
+        "summary": "A family uses Bitcoin to move money from overseas work back home when traditional channels are slow or expensive.",
+        "body": "A worker in the Gulf sends part of each paycheck home to the Philippines. Bank wires take days and charge high fees. Instead, the worker buys a small amount of bitcoin through a local service and the family sells it for pesos through a trusted contact. The transfer settles in minutes on the Bitcoin network. Neither side needs an account at the same institution.",
+        "why_it_mattered": "The network moves value according to its own rules, independent of any single country's banking hours or correspondent relationships.",
+        "notes": "Composite of commonly reported remittance patterns; figures are illustrative."
+    }
+]
+
+@app.get("/api/articles")
+async def list_articles():
+    return [{"id": a["id"], "title": a["title"], "summary": a["summary"]} for a in ARTICLES]
+
+@app.get("/api/articles/{article_id}")
+async def get_article(article_id: str):
+    for a in ARTICLES:
+        if a["id"] == article_id:
+            return a
+    raise HTTPException(status_code=404, detail="Article not found")
+
+# Placeholder for structured LLM generation + trivial eval.
+# Real implementation will call an LLM with a schema and validate output.
+@app.post("/api/articles/generate")
+async def generate_article_placeholder():
+    return {
+        "status": "not_implemented",
+        "message": "Structured generation + eval will be added behind this endpoint. Frontend never calls LLMs."
+    }
