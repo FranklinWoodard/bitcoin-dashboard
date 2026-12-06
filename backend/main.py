@@ -9,7 +9,7 @@ import secrets
 import logging
 from typing import Any
 from storage import write_point, get_history, prune_old
-from articles import load_articles, generate_and_store
+from articles import load_articles, generate_draft, approve_draft
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("bitcoin-dashboard")
@@ -198,20 +198,7 @@ async def metric_history(metric: str, days: int = 30):
 async def health():
     return {"status": "ok", "cache_keys": list(_cache.keys())}
 
-SEED_ARTICLES = [
-    {
-        "slug": "node-runner-nairobi",
-        "title": "Running a full node in Nairobi",
-        "summary": "A software developer keeps a complete copy of the Bitcoin ledger on a small computer at home.",
-        "category": "in-the-wild",
-        "published": "2026-12-01",
-        "author": "Composite example",
-        "sources": [{"title": "Common personal node setups", "url": "https://bitcoin.org/en/full-node"}],
-        "body": "**Composite example based on reported patterns.**\n\nIn Nairobi, a developer runs a full Bitcoin node...",
-        "why_it_mattered": "An individual can enforce the same rules as every other participant.",
-        "notes": "Composite example."
-    }
-]
+SEED_ARTICLES = []  # seeds can be re-added; generated ones come from JSON
 
 def all_articles():
     return SEED_ARTICLES + load_articles()
@@ -247,7 +234,26 @@ async def generate_article(
     if not prompt:
         raise HTTPException(status_code=400, detail="prompt required")
     try:
-        return await generate_and_store(prompt)
+        return await generate_draft(prompt)
     except Exception as e:
         log.exception("generation failed")
         raise HTTPException(status_code=502, detail=str(e))
+
+@app.post("/api/articles/approve")
+async def approve_article(
+    x_admin_key: str | None = Header(default=None),
+    body: dict = Body(default={})
+):
+    if not ADMIN_KEY or not x_admin_key or not secrets.compare_digest(x_admin_key, ADMIN_KEY):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    draft_id = body.get("draft_id", "").strip()
+    if not draft_id:
+        raise HTTPException(status_code=400, detail="draft_id required")
+    try:
+        article = approve_draft(draft_id)
+        return {"status": "approved", "article": article}
+    except ValueError:
+        raise HTTPException(status_code=404, detail="draft not found")
+    except Exception as e:
+        log.exception("approve failed")
+        raise HTTPException(status_code=500, detail=str(e))
