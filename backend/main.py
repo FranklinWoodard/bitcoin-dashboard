@@ -129,39 +129,61 @@ async def health():
 
 ARTICLES = [
     {
-        "id": "node-runner-kenya",
+        "slug": "node-runner-nairobi",
         "title": "Running a full node in Nairobi",
         "summary": "A software developer keeps a complete copy of the Bitcoin ledger on a small computer at home.",
-        "body": "In Nairobi, a developer runs a full Bitcoin node on a refurbished mini-PC. The machine holds every transaction ever confirmed and checks each new block against the rules. When local payment apps occasionally freeze accounts, the node still relays and verifies without asking permission. The operator does not mine; the value is the independent copy of the ledger and the ability to broadcast transactions directly.",
+        "category": "In the wild",
+        "published": "2026-12-01",
+        "author": "Composite example",
+        "sources": [
+            {"title": "Common personal node setups (public descriptions)", "url": "https://bitcoin.org/en/full-node"}
+        ],
+        "body": "**Composite example based on reported patterns.**\n\nIn Nairobi, a developer runs a full Bitcoin node on a refurbished mini-PC. The machine holds every transaction ever confirmed and checks each new block against the rules.\n\nWhen local payment apps occasionally experience outages, the node still relays and verifies without asking permission. The operator does not mine; the value is the independent copy of the ledger and the ability to broadcast transactions directly.\n\n{{metric:nodes}}\n\nThis is a composite drawn from publicly described personal node setups. No private individual is identified.",
         "why_it_mattered": "An individual can enforce the same rules as every other participant without relying on a company or government server.",
-        "notes": "Based on public descriptions of personal node setups; no private details."
+        "notes": "Composite example based on reported patterns. No private details."
     },
     {
-        "id": "remittance-philippines",
+        "slug": "remittance-patterns",
         "title": "Sending value across borders without a bank",
-        "summary": "A family uses Bitcoin to move money from overseas work back home when traditional channels are slow or expensive.",
-        "body": "A worker in the Gulf sends part of each paycheck home to the Philippines. Bank wires take days and charge high fees. Instead, the worker buys a small amount of bitcoin through a local service and the family sells it for pesos through a trusted contact. The transfer settles in minutes on the Bitcoin network. Neither side needs an account at the same institution.",
+        "summary": "Families use Bitcoin to move money from overseas work back home when traditional channels are slow or expensive.",
+        "category": "In the wild",
+        "published": "2026-12-02",
+        "author": "Composite example",
+        "sources": [
+            {"title": "World Bank remittance data (general patterns)", "url": "https://www.worldbank.org/en/topic/migrationremittancesdiasporaissues"}
+        ],
+        "body": "**Composite example based on reported patterns.**\n\nWorkers abroad send part of each paycheck home. Bank wires can take days and charge high fees. Some families instead buy a small amount of bitcoin through a local service and the recipients sell it for local currency through a trusted contact. The transfer settles in minutes on the Bitcoin network. Neither side needs an account at the same institution.\n\n{{metric:supply}}\n\nThis is a composite of commonly reported remittance patterns. Figures are illustrative.",
         "why_it_mattered": "The network moves value according to its own rules, independent of any single country's banking hours or correspondent relationships.",
-        "notes": "Composite of commonly reported remittance patterns; figures are illustrative."
+        "notes": "Composite example based on reported patterns. Figures are illustrative."
     }
 ]
 
 @app.get("/api/articles")
 async def list_articles():
-    return [{"id": a["id"], "title": a["title"], "summary": a["summary"]} for a in ARTICLES]
+    return [
+        {
+            "slug": a["slug"],
+            "title": a["title"],
+            "summary": a["summary"],
+            "category": a["category"],
+            "published": a["published"]
+        }
+        for a in ARTICLES
+    ]
 
-@app.get("/api/articles/{article_id}")
-async def get_article(article_id: str):
+@app.get("/api/articles/{slug}")
+async def get_article(slug: str):
     for a in ARTICLES:
-        if a["id"] == article_id:
+        if a["slug"] == slug:
             return a
     raise HTTPException(status_code=404, detail="Article not found")
 
 # Placeholder for structured LLM generation + trivial eval.
 # Real implementation will call an LLM with a schema and validate output.
+# Must require an admin key before any real LLM call.
 @app.post("/api/articles/generate")
 async def generate_article_placeholder():
     return {
         "status": "not_implemented",
-        "message": "Structured generation + eval will be added behind this endpoint. Frontend never calls LLMs."
+        "message": "Structured generation + eval will be added behind this endpoint. Requires admin key. Frontend never calls LLMs."
     }
