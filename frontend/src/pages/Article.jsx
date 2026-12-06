@@ -25,6 +25,9 @@ export default function Article({ slug }) {
       {meta.length > 0 && (
         <div className="reader-meta">{meta.map(m => <span key={m}>{m}</span>)}</div>
       )}
+      {a.ai_assisted && (
+        <p className="disclosure">Drafted with AI, fact-checked and approved by Franklin Woodard.</p>
+      )}
       {a.notes && <p className="disclosure">{a.notes}</p>}
 
       {a.why_it_mattered && (

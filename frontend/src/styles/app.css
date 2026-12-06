@@ -195,6 +195,7 @@ main { flex: 1; }
   background: var(--surface); border: 1px solid var(--border);
   font-size: 13px; line-height: 1.6; color: var(--text-tertiary);
 }
+.disclosure + .disclosure { margin-top: 8px; }
 .summary-box { margin: 32px 0 0; padding: 20px 24px; }
 .summary-box p { margin: 8px 0 0; font-size: 16px; line-height: 1.6; color: var(--text-secondary); }
 .prose { margin-top: 40px; font-family: var(--font-serif); font-size: 19px; line-height: 1.75; color: var(--prose); }
