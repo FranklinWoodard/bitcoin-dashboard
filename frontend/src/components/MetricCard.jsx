@@ -24,7 +24,7 @@ export default function MetricCard({ id, variant = "secondary" }) {
 
   let sub = v?.sub
   if (change !== null) sub = `${arrow(change)} ${fmtSigned(change, 1)}% vs 30 days ago`
-  if (m.fallback) sub = "Live source unavailable — showing a fallback value"
+  if (m.fallback) sub = "Source unavailable — showing the last known value"
 
   return (
     <article className={`card metric metric--${variant}`}>
