@@ -119,7 +119,203 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# ... metric endpoints unchanged (omitted for brevity in this push; full file would include them)
+@app.get("/api/hashrate")
+async def get_hashrate():
+    cached = cache_get("hashrate")
+    if cached:
+        return cached
+    data = await fetch_json("https://mempool.space/api/v1/mining/hashrate/3d")
+    result = {"hashrate": data["currentHashrate"], "unit": "H/s"}
+    cache_set("hashrate", result, 60)
+    return result
+
+@app.get("/api/miningdifficulty")
+async def get_mining_difficulty():
+    cached = cache_get("miningdifficulty")
+    if cached:
+        return cached
+    text = await fetch_text("https://blockchain.info/q/getdifficulty")
+    result = {"difficulty": float(text)}
+    cache_set("miningdifficulty", result, 300)
+    return result
+
+@app.get("/api/difficulty")
+async def get_difficulty():
+    cached = cache_get("difficulty")
+    if cached:
+        return cached
+    data = await fetch_json("https://mempool.space/api/v1/difficulty-adjustment")
+    result = {
+        "difficulty": data["difficultyChange"],
+        "progressPercent": data["progressPercent"],
+        "remainingBlocks": data["remainingBlocks"],
+        "estimatedRetargetDate": data["estimatedRetargetDate"]
+    }
+    cache_set("difficulty", result, 60)
+    return result
+
+@app.get("/api/blockheight")
+async def get_blockheight():
+    cached = cache_get("blockheight")
+    if cached:
+        return cached
+    data = await fetch_json("https://mempool.space/api/blocks/tip/height")
+    height = data if isinstance(data, int) else data
+    result = {"blockHeight": height}
+    cache_set("blockheight", result, 15)
+    return result
+
+@app.get("/api/nodes")
+async def get_nodes():
+    global _last_nodes
+    cached = cache_get("nodes")
+    if cached:
+        return cached
+    try:
+        data = await fetch_json("https://bitnodes.io/api/v1/snapshots/?limit=1", timeout=8.0)
+        result = {"nodeCount": data["results"][0]["total_nodes"], "updated": int(time.time())}
+        _last_nodes = result
+        cache_set("nodes", result, 600)
+        return result
+    except Exception:
+        if _last_nodes:
+            stale = {**_last_nodes, "stale": True}
+            cache_set("nodes", stale, 60)
+            return stale
+        raise HTTPException(status_code=503, detail="Node count unavailable")
+
+@app.get("/api/supply")
+async def get_supply():
+    cached = cache_get("supply")
+    if cached:
+        return cached
+    data = await fetch_json("https://api.coingecko.com/api/v3/coins/bitcoin")
+    circulating = data["market_data"]["circulating_supply"]
+    result = {
+        "circulatingSupply": circulating,
+        "percentMined": round((circulating / 21_000_000) * 100, 2)
+    }
+    cache_set("supply", result, 600)
+    return result
+
+@app.get("/api/{metric}/history")
+async def metric_history(metric: str, days: int = 30):
+    if metric not in METRICS:
+        raise HTTPException(status_code=404, detail="Unknown metric")
+    return get_history(metric, days)
+
+@app.get("/api/blocks/recent")
+async def recent_blocks(limit: int = Query(8, ge=1, le=14)):
+    global _last_blocks
+    cache_key = f"blocks_recent:{limit}"
+    cached = cache_get(cache_key)
+    height_cached = cache_get("blockheight")
+    tip = height_cached.get("blockHeight") if height_cached else None
+    cached_tip = cached["blocks"][-1]["height"] if cached and cached.get("blocks") else None
+    if cached and (tip is None or cached_tip is None or tip <= cached_tip):
+        return cached
+    try:
+        raw = await fetch_json("https://mempool.space/api/v1/blocks")
+        take = min(len(raw), limit + 1)
+        selected = list(reversed(raw[:take]))
+        blocks = []
+        for i, b in enumerate(selected):
+            prev_ts = selected[i - 1]["timestamp"] if i > 0 else None
+            interval = (b["timestamp"] - prev_ts) if prev_ts is not None else None
+            extras = b.get("extras", {}) or {}
+            pool = extras.get("pool") or {}
+            blocks.append({
+                "height": b["height"],
+                "timestamp": b["timestamp"],
+                "interval": interval,
+                "tx_count": b.get("tx_count", 0),
+                "weight": b.get("weight", 0),
+                "fees_sats": extras.get("totalFees", 0),
+                "subsidy_sats": subsidy_sats(b["height"]),
+                "pool": {
+                    "name": pool.get("name") or "Unknown",
+                    "slug": pool.get("slug") or "unknown"
+                }
+            })
+        if len(blocks) > limit:
+            blocks = blocks[-limit:]
+        result = {"updated": int(time.time()), "blocks": blocks}
+        _last_blocks = result
+        cache_set(cache_key, result, 30)
+        return result
+    except Exception:
+        if _last_blocks:
+            stale = {**_last_blocks, "stale": True}
+            cache_set(cache_key, stale, 30)
+            return stale
+        raise HTTPException(status_code=503, detail="Recent blocks unavailable")
+
+@app.get("/health")
+async def health():
+    return {"status": "ok", "cache_keys": list(_cache.keys())}
+
+SEED_ARTICLES = []
+
+def all_articles():
+    return SEED_ARTICLES + load_articles()
+
+@app.get("/api/articles")
+async def list_articles():
+    return [
+        {
+            "slug": a["slug"],
+            "title": a["title"],
+            "summary": a.get("summary", ""),
+            "category": a["category"],
+            "published": a["published"]
+        }
+        for a in all_articles()
+    ]
+
+@app.get("/api/articles/{slug}")
+async def get_article(slug: str):
+    for a in all_articles():
+        if a["slug"] == slug:
+            return a
+    raise HTTPException(status_code=404, detail="Article not found")
+
+@app.post("/api/articles/generate")
+async def generate_article(
+    x_admin_key: str | None = Header(default=None),
+    body: dict = Body(default={})
+):
+    if not ADMIN_KEY or not x_admin_key or not secrets.compare_digest(x_admin_key, ADMIN_KEY):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    prompt = body.get("prompt", "").strip()
+    if not prompt:
+        raise HTTPException(status_code=400, detail="prompt required")
+    try:
+        return await generate_draft(prompt)
+    except Exception as e:
+        log.exception("generation failed")
+        raise HTTPException(status_code=502, detail=str(e))
+
+@app.post("/api/articles/approve")
+async def approve_article(
+    x_admin_key: str | None = Header(default=None),
+    body: dict = Body(default={})
+):
+    if not ADMIN_KEY or not x_admin_key or not secrets.compare_digest(x_admin_key, ADMIN_KEY):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    draft_id = body.get("draft_id", "").strip()
+    override = bool(body.get("override", False))
+    if not draft_id:
+        raise HTTPException(status_code=400, detail="draft_id required")
+    try:
+        article = await approve_draft(draft_id, override=override)
+        return {"status": "approved", "article": article}
+    except DraftNotFound:
+        raise HTTPException(status_code=404, detail="draft not found")
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        log.exception("approve failed")
+        raise HTTPException(status_code=500, detail=str(e))
 
 @app.get("/api/articles/pending")
 async def get_pending(x_admin_key: str | None = Header(default=None)):
