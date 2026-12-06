@@ -48,6 +48,14 @@ External data sources / future content store / future node
 | Auth / paywall (years out)| Separate service or backend module | Must not leak into metric paths |
 | Research agent (later)    | Backend service | Writes into the content store; frontend stays unaware of generation method |
 
+### Freshness contract
+
+Any metric endpoint may add two optional fields:
+- `updated`: unix seconds when the value was actually read from its source. The frontend shows this time when present.
+- `stale: true`: the source is down and this is the last known real value. The frontend marks the card stale and says so.
+
+The backend never serves an invented or hard-coded value. With no real value available it returns an error (e.g. 503).
+
 ## Upgrade paths
 
 - Swap public APIs for a self-hosted Bitcoin node: change only backend data sources; frontend contract unchanged.
