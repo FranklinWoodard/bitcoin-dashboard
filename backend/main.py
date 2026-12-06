@@ -205,10 +205,11 @@ async def recent_blocks(limit: int = Query(8, ge=1, le=14)):
     global _last_blocks
     cache_key = f"blocks_recent:{limit}"
     cached = cache_get(cache_key)
-    # bypass cache if block height has advanced
     height_cached = cache_get("blockheight")
     tip = height_cached.get("blockHeight") if height_cached else None
-    if cached and tip and cached.get("blocks") and tip <= cached["blocks"][-1]["height"]:
+    cached_tip = cached["blocks"][-1]["height"] if cached and cached.get("blocks") else None
+    # use cache unless tip is known and newer
+    if cached and (tip is None or cached_tip is None or tip <= cached_tip):
         return cached
     try:
         raw = await fetch_json("https://mempool.space/api/v1/blocks")
@@ -250,19 +251,58 @@ async def recent_blocks(limit: int = Query(8, ge=1, le=14)):
 async def health():
     return {"status": "ok", "cache_keys": list(_cache.keys())}
 
-# Article endpoints remain the placeholder versions from main for now
-ARTICLES = []
+ARTICLES = [
+    {
+        "slug": "node-runner-nairobi",
+        "title": "Running a full node in Nairobi",
+        "summary": "A software developer keeps a complete copy of the Bitcoin ledger on a small computer at home.",
+        "category": "in-the-wild",
+        "published": "2026-12-01",
+        "author": "Composite example",
+        "sources": [{"title": "Common personal node setups (public descriptions)", "url": "https://bitcoin.org/en/full-node"}],
+        "body": "**Composite example based on reported patterns.**\n\nIn Nairobi, a developer runs a full Bitcoin node on a refurbished mini-PC...",
+        "why_it_mattered": "An individual can enforce the same rules as every other participant without relying on a company or government server.",
+        "notes": "Composite example based on reported patterns. No private details."
+    },
+    {
+        "slug": "remittance-patterns",
+        "title": "Sending value across borders without a bank",
+        "summary": "Families use Bitcoin to move money from overseas work back home when traditional channels are slow or expensive.",
+        "category": "in-the-wild",
+        "published": "2026-12-02",
+        "author": "Composite example",
+        "sources": [{"title": "World Bank remittance data (general patterns)", "url": "https://www.worldbank.org/en/topic/migrationremittancesdiasporaissues"}],
+        "body": "**Composite example based on reported patterns.**\n\nWorkers abroad send part of each paycheck home...",
+        "why_it_mattered": "The network moves value according to its own rules, independent of any single country's banking hours or correspondent relationships.",
+        "notes": "Composite example based on reported patterns. Figures are illustrative."
+    }
+]
 
 @app.get("/api/articles")
 async def list_articles():
-    return []
+    return [
+        {
+            "slug": a["slug"],
+            "title": a["title"],
+            "summary": a["summary"],
+            "category": a["category"],
+            "published": a["published"]
+        }
+        for a in ARTICLES
+    ]
 
 @app.get("/api/articles/{slug}")
 async def get_article(slug: str):
+    for a in ARTICLES:
+        if a["slug"] == slug:
+            return a
     raise HTTPException(status_code=404, detail="Article not found")
 
 @app.post("/api/articles/generate")
 async def generate_article_placeholder(x_admin_key: str | None = Header(default=None)):
     if not ADMIN_KEY or not x_admin_key or not secrets.compare_digest(x_admin_key, ADMIN_KEY):
         raise HTTPException(status_code=401, detail="Unauthorized")
-    return {"status": "not_implemented"}
+    return {
+        "status": "not_implemented",
+        "message": "Structured generation + eval will be added behind this endpoint. Frontend never calls LLMs."
+    }
