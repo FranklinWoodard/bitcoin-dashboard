@@ -90,7 +90,7 @@ Scale (px):
 
 **Chain strip (home, between the intro and the metric cards)**: the last 8 blocks, oldest left, newest right (tagged LATEST). Tile: time since previous block (mono, small, top; negative intervals shown as-is), **block height** (22px, the main figure), `N tx · F% full` (bottom). A fill rises from the bottom by fullness (`--accent` at 27% with a `--link` top edge). Selected tile: `--label` ring. On a new block the row shifts left one slot and the new tile slides in from the right (0.7s). Clicking a tile shows a detail panel: height, pool, time found, transactions, fullness, and a reward bar (new coins in `--chart-secondary`, fees in `--accent`). Selection follows the newest block unless the user picked an older one.
 
-**Background block wave**: a static grid of faint block outlines (30 columns, 12 on phones) behind the top of every page, fading out downward. A soft-edged band of lit outlines sweeps right to left across it (1.7s; 1.9s for green):
+**Background block wave**: a static grid of faint block outlines (30 columns, 12 on phones) behind the top of every page, fading out downward. A soft-edged band of lit outlines sweeps right to left across it (2.5s; 2.8s for green):
 - **green** (`--event-block`) when a new block arrives;
 - **blue** (`--label`) when the header's live indicator is clicked: a hidden, deliberately spam-friendly replay. Up to 4 blue and 2 green waves overlap; it makes no network requests.
 
