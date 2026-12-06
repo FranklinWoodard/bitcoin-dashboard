@@ -1,58 +1,90 @@
 // Faint background grid of block outlines. A wave of lit edges sweeps right to left:
 // green when a new block arrives, blue when the live dot is clicked (docs/design.md).
 //
-// Performance: the grid is static DOM drawn once. A wave only animates CSS custom
-// properties on ~30 column elements for ~1.5s; no per-frame JS, no layout work.
-// Up to 4 blue + 2 green waves can overlap; each uses its own property (--g0..3, --n0..1).
-import { useEffect, useMemo, useRef, useState } from "react"
+// Performance: the grid is drawn once as an SVG image (one element, not hundreds).
+// A wave is a soft-edged band that slides across the page revealing a "lit" copy of
+// the same image. Only `transform` animates, which the browser hands to the GPU
+// compositor: no per-frame style recalculation or repainting, so the wave stays
+// smooth even while the page is busy loading new block data.
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { onWave, triggerWave } from "../lib/wave"
 import { useMetrics } from "../lib/metrics"
 
 const HEIGHT = 1180
 const SIZES = [34, 50, 66, 82, 42, 58]
-const SLOTS = { replay: ["g0", "g1", "g2", "g3"], block: ["n0", "n1"] }
+const MAX_WAVES = { replay: 4, block: 2 } // overlapping waves allowed per kind
 
-function buildColumns(count) {
-  return Array.from({ length: count }, (_, i) => {
-    const rects = []
+const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches
+
+// Read an "r, g, b" token from tokens.css, so colours stay defined in one place.
+const token = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim()
+
+function gridSvg(width, count, stroke, fill) {
+  const colW = width / count
+  let rects = ""
+  for (let i = 0; i < count; i++) {
+    const x = (i * colW + 4.5).toFixed(1)
+    const w = (colW - 9).toFixed(1)
     let y = (i * 37) % 48
     let k = i
     while (y < HEIGHT) {
       const h = SIZES[k % SIZES.length]
-      rects.push({ top: y, h })
+      rects += `<rect x="${x}" y="${y + 0.5}" width="${w}" height="${h - 1}" rx="4"/>`
       y += h + 8
       k += 5
     }
-    return rects
-  })
+  }
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${HEIGHT}">` +
+    `<g fill="${fill}" stroke="${stroke}" stroke-width="1">${rects}</g></svg>`
+  return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`
 }
 
-function useColumnCount() {
-  const query = "(max-width: 720px)"
-  const [narrow, setNarrow] = useState(() => window.matchMedia(query).matches)
-  useEffect(() => {
-    const mq = window.matchMedia(query)
-    const update = () => setNarrow(mq.matches)
-    mq.addEventListener("change", update)
-    return () => mq.removeEventListener("change", update)
-  }, [])
-  return narrow ? 12 : 30
+function buildArt(width) {
+  const count = width <= 720 ? 12 : 30
+  const wave = token("--wave-rgb") || "127, 160, 192"
+  const event = token("--event-rgb") || "111, 165, 138"
+  return {
+    base: gridSvg(width, count, `rgba(${wave}, 0.06)`, "none"),
+    replay: gridSvg(width, count, `rgba(${wave}, 0.48)`, `rgba(${wave}, 0.05)`),
+    block: gridSvg(width, count, `rgba(${event}, 0.66)`, `rgba(${event}, 0.06)`),
+  }
 }
 
 export default function BlockWave() {
-  const count = useColumnCount()
-  const columns = useMemo(() => buildColumns(count), [count])
+  const ref = useRef(null)
+  const nextId = useRef(0)
+  const [width, setWidth] = useState(0)
+  const [waves, setWaves] = useState([])
   const { blockSeq } = useMetrics()
-  // One entry per slot: animation name, alternating a/b so re-triggering restarts it.
-  const [anims, setAnims] = useState({ g0: "", g1: "", g2: "", g3: "", n0: "", n1: "" })
-  const next = useRef({ replay: 0, block: 0 })
+
+  // Redraw the grid only when the width actually changes (debounced).
+  useEffect(() => {
+    const el = ref.current
+    let timer
+    const ro = new ResizeObserver(([entry]) => {
+      clearTimeout(timer)
+      timer = setTimeout(() => setWidth(Math.round(entry.contentRect.width)), 150)
+    })
+    ro.observe(el)
+    return () => {
+      ro.disconnect()
+      clearTimeout(timer)
+    }
+  }, [])
+
+  const art = useMemo(() => (width > 0 ? buildArt(width) : null), [width])
 
   useEffect(
     () =>
       onWave(kind => {
-        const slots = SLOTS[kind]
-        const slot = slots[next.current[kind]++ % slots.length]
-        setAnims(a => ({ ...a, [slot]: a[slot] === `${slot}a` ? `${slot}b` : `${slot}a` }))
+        if (reducedMotion()) return
+        const id = nextId.current++
+        setWaves(ws => {
+          const same = ws.filter(w => w.kind === kind)
+          const drop = same.length >= MAX_WAVES[kind] ? same[0].id : null
+          return [...ws.filter(w => w.id !== drop), { id, kind }]
+        })
       }),
     []
   )
@@ -61,27 +93,26 @@ export default function BlockWave() {
     if (blockSeq > 0) triggerWave("block")
   }, [blockSeq])
 
+  const remove = useCallback(id => setWaves(ws => ws.filter(w => w.id !== id)), [])
+
   return (
-    <div className="block-wave" aria-hidden="true">
-      {columns.map((rects, i) => {
-        const delay = ((count - 1 - i) * (1.05 / count)).toFixed(3)
-        const animation = Object.entries(anims)
-          .map(([slot, name]) =>
-            name ? `${name} ${slot[0] === "n" ? "1.8s" : "1.5s"} ease-out ${delay}s both` : "none"
-          )
-          .join(", ")
-        return (
+    <div
+      ref={ref}
+      className="block-wave"
+      aria-hidden="true"
+      style={width ? { "--wave-w": `${width}px` } : undefined}
+    >
+      {art && <div className="block-wave-base" style={{ backgroundImage: art.base }} />}
+      {art &&
+        waves.map(w => (
           <div
-            key={i}
-            className="block-wave-col"
-            style={{ left: `calc(${i} * 100% / ${count} + 4px)`, width: `calc(100% / ${count} - 8px)`, animation }}
+            key={w.id}
+            className={`block-wave-band is-${w.kind}`}
+            onAnimationEnd={e => e.target === e.currentTarget && remove(w.id)}
           >
-            {rects.map((r, j) => (
-              <div key={j} className="block-wave-rect" style={{ top: r.top, height: r.h }} />
-            ))}
+            <div className="block-wave-lit" style={{ backgroundImage: art[w.kind] }} />
           </div>
-        )
-      })}
+        ))}
     </div>
   )
 }
