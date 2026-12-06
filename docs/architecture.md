@@ -69,8 +69,7 @@ Multi-page site with a shared header and footer, served at **franklinwoodard.com
 
 | Route | Page | Data |
 |---|---|---|
-| `/` | Home: intro, compact dashboard, latest articles | existing metric endpoints (`/api/hashrate`, `/api/supply`, …), their history, `/api/articles?limit=3` |
-| `/network` | Full dashboard | existing metric endpoints + history |
+| `/` | Home: intro, chain strip, live metrics, latest articles (`/network` redirects here) | metric endpoints (`/api/hashrate`, `/api/supply`, …), their history, `/api/blocks/recent` (#12), `/api/articles` |
 | `/articles` | Article index | `/api/articles` |
 | `/articles/:slug` | Article reader (with embedded live metric boxes) | `/api/articles/{slug}`, metrics |
 | `/about` | About (later) | static |
