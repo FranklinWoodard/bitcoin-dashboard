@@ -55,6 +55,24 @@ External data sources / future content store / future node
 - Introduce an LLM-backed research loop: agent lives behind the backend, produces the same article records, optionally with retrieval over a small corpus and basic evals. Frontend and metric paths remain untouched.
 - Multi-decade changes: new major components attach as additional backend services or sibling services. The frontend data layer and the metric API stay stable.
 
+## Site structure (added 2026-12-05)
+
+Multi-page site with a shared header and footer, served at **franklinwoodard.com**. Client-side routing in the React frontend.
+
+| Route | Page | Data |
+|---|---|---|
+| `/` | Home: intro, compact dashboard, latest articles | existing metric endpoints (`/api/hashrate`, `/api/supply`, …), their history, `/api/articles?limit=3` |
+| `/network` | Full dashboard | existing metric endpoints + history |
+| `/articles` | Article index | `/api/articles` |
+| `/articles/:slug` | Article reader (with embedded live metric boxes) | `/api/articles/{slug}`, metrics |
+| `/about` | About (later) | static |
+
+Why multi-page: articles need their own URLs to be shared, linked and indexed, and later sections (`/learn`, etc.) can be added without a redesign. Search-engine prerendering of article pages is a later concern; it does not change these boundaries.
+
+New backend requirement: store ~30 days of history per metric (e.g. SQLite) and serve it alongside each existing metric endpoint, e.g. `GET /api/hashrate/history?days=30`. The frontend still never calls external sources.
+
+Visual rules live in `docs/design.md`.
+
 ## Relation to the larger vision
 
 The dashboard is the first concrete piece of the Bitcoin suite. Its architecture already satisfies the long-term constraint (clear boundaries, upgradeable without rewrites). The research-engine prototype (short educational articles) and any later hireability-focused LLM work attach at the backend/content layer. No change to the current dashboard architecture is required.
