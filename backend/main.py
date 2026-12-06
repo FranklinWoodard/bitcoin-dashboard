@@ -4,10 +4,17 @@ from contextlib import asynccontextmanager
 import httpx
 import time
 import asyncio
+import os
+import secrets
+import logging
 from typing import Any
 from storage import write_point, get_history, prune_old
 
+logging.basicConfig(level=logging.INFO)
+log = logging.getLogger("bitcoin-dashboard")
+
 METRICS = ["hashrate", "miningdifficulty", "difficulty", "blockheight", "nodes", "supply"]
+ADMIN_KEY = os.environ.get("ADMIN_KEY")
 
 _cache: dict[str, tuple[float, Any]] = {}
 _last_nodes: dict | None = None
@@ -25,59 +32,59 @@ def cache_set(key: str, value: Any, ttl: int):
 
 async def fetch_json(url: str, timeout: float = 10.0):
     async with httpx.AsyncClient() as client:
-        try:
-            response = await client.get(url, timeout=timeout)
-            response.raise_for_status()
-            return response.json()
-        except Exception as e:
-            raise HTTPException(status_code=502, detail=f"Upstream error: {str(e)}")
+        response = await client.get(url, timeout=timeout)
+        response.raise_for_status()
+        return response.json()
 
 async def fetch_text(url: str, timeout: float = 10.0):
     async with httpx.AsyncClient() as client:
-        try:
-            response = await client.get(url, timeout=timeout)
-            response.raise_for_status()
-            return response.text
-        except Exception as e:
-            raise HTTPException(status_code=502, detail=f"Upstream error: {str(e)}")
+        response = await client.get(url, timeout=timeout)
+        response.raise_for_status()
+        return response.text
 
 async def sample_once():
     try:
         data = await fetch_json("https://mempool.space/api/v1/mining/hashrate/3d")
         write_point("hashrate", data["currentHashrate"])
-    except Exception:
-        pass
+    except Exception as e:
+        log.warning("hashrate sample failed: %s", e)
     try:
         text = await fetch_text("https://blockchain.info/q/getdifficulty")
         write_point("miningdifficulty", float(text))
-    except Exception:
-        pass
+    except Exception as e:
+        log.warning("miningdifficulty sample failed: %s", e)
     try:
         data = await fetch_json("https://mempool.space/api/v1/difficulty-adjustment")
         write_point("difficulty", data["difficultyChange"])
-    except Exception:
-        pass
+    except Exception as e:
+        log.warning("difficulty sample failed: %s", e)
     try:
         data = await fetch_json("https://mempool.space/api/blocks/tip/height")
         height = data if isinstance(data, int) else data
         write_point("blockheight", float(height))
-    except Exception:
-        pass
+    except Exception as e:
+        log.warning("blockheight sample failed: %s", e)
     try:
         data = await fetch_json("https://bitnodes.io/api/v1/snapshots/?limit=1", timeout=8.0)
         write_point("nodes", float(data["results"][0]["total_nodes"]))
-    except Exception:
-        pass
+    except Exception as e:
+        log.warning("nodes sample failed: %s", e)
     try:
         data = await fetch_json("https://api.coingecko.com/api/v3/coins/bitcoin")
         write_point("supply", data["market_data"]["circulating_supply"])
-    except Exception:
-        pass
-    prune_old(90)
+    except Exception as e:
+        log.warning("supply sample failed: %s", e)
+    try:
+        prune_old(90)
+    except Exception as e:
+        log.warning("prune failed: %s", e)
 
 async def sample_loop():
     while True:
-        await sample_once()
+        try:
+            await sample_once()
+        except Exception as e:
+            log.exception("sampler iteration failed: %s", e)
         await asyncio.sleep(600)
 
 @asynccontextmanager
@@ -103,7 +110,6 @@ async def get_hashrate():
     data = await fetch_json("https://mempool.space/api/v1/mining/hashrate/3d")
     result = {"hashrate": data["currentHashrate"], "unit": "H/s"}
     cache_set("hashrate", result, 60)
-    write_point("hashrate", data["currentHashrate"])
     return result
 
 @app.get("/api/miningdifficulty")
@@ -114,7 +120,6 @@ async def get_mining_difficulty():
     text = await fetch_text("https://blockchain.info/q/getdifficulty")
     result = {"difficulty": float(text)}
     cache_set("miningdifficulty", result, 300)
-    write_point("miningdifficulty", float(text))
     return result
 
 @app.get("/api/difficulty")
@@ -130,7 +135,6 @@ async def get_difficulty():
         "estimatedRetargetDate": data["estimatedRetargetDate"]
     }
     cache_set("difficulty", result, 60)
-    write_point("difficulty", data["difficultyChange"])
     return result
 
 @app.get("/api/blockheight")
@@ -142,7 +146,6 @@ async def get_blockheight():
     height = data if isinstance(data, int) else data
     result = {"blockHeight": height}
     cache_set("blockheight", result, 15)
-    write_point("blockheight", float(height))
     return result
 
 @app.get("/api/nodes")
@@ -156,11 +159,12 @@ async def get_nodes():
         result = {"nodeCount": data["results"][0]["total_nodes"], "updated": int(time.time())}
         _last_nodes = result
         cache_set("nodes", result, 600)
-        write_point("nodes", float(result["nodeCount"]))
         return result
     except Exception:
         if _last_nodes:
-            return {**_last_nodes, "stale": True}
+            stale = {**_last_nodes, "stale": True}
+            cache_set("nodes", stale, 60)
+            return stale
         raise HTTPException(status_code=503, detail="Node count unavailable")
 
 @app.get("/api/supply")
@@ -175,7 +179,6 @@ async def get_supply():
         "percentMined": round((circulating / 21_000_000) * 100, 2)
     }
     cache_set("supply", result, 600)
-    write_point("supply", circulating)
     return result
 
 @app.get("/api/{metric}/history")
@@ -241,8 +244,8 @@ async def get_article(slug: str):
 
 @app.post("/api/articles/generate")
 async def generate_article_placeholder(x_admin_key: str | None = Header(default=None)):
-    if not x_admin_key:
-        raise HTTPException(status_code=401, detail="Admin key required")
+    if not ADMIN_KEY or not x_admin_key or not secrets.compare_digest(x_admin_key, ADMIN_KEY):
+        raise HTTPException(status_code=401, detail="Unauthorized")
     return {
         "status": "not_implemented",
         "message": "Structured generation + eval will be added behind this endpoint. Frontend never calls LLMs."
