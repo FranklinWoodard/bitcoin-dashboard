@@ -1,9 +1,10 @@
-import { useCallback, useState } from "react"
+import { useCallback, useMemo, useState } from "react"
 import { useMetrics, METRICS } from "../lib/metrics"
 import { useHistory, changeOver } from "../lib/history"
 import { VIEWS } from "../lib/views"
 import { arrow, fmtFixed, fmtInt, fmtSigned, fmtTime } from "../lib/format"
 import { EXPLAINERS } from "../content/explainers"
+import { PERSPECTIVE } from "../content/perspective"
 import Sparkline from "./Sparkline"
 import ExplainerModal from "./ExplainerModal"
 
@@ -13,13 +14,20 @@ export default function MetricCard({ id, variant = "secondary" }) {
   const m = metrics[id]
   const spec = VIEWS[id]
   const history = useHistory(METRICS[id].history)
-  const [open, setOpen] = useState(false)
-  const close = useCallback(() => setOpen(false), [])
+  // null | "explainer" | "perspective"
+  const [open, setOpen] = useState(null)
+  const close = useCallback(() => setOpen(null), [])
 
   const v = m.data ? spec.view(m.data) : null
   // A 30-day change is meaningful for levels (hashrate, difficulty, nodes), not for counters or forecasts.
   const change = ["hashrate", "difficulty", "nodes"].includes(id) ? changeOver(history) : null
   const explainer = EXPLAINERS[id]
+  const perspective = PERSPECTIVE[id]
+  const modal = useMemo(() => {
+    if (open === "explainer") return explainer
+    if (open === "perspective" && m.data) return perspective.build(m.data)
+    return null
+  }, [open, explainer, perspective, m.data])
   const primary = variant === "primary"
 
   let sub = v?.sub
@@ -40,7 +48,14 @@ export default function MetricCard({ id, variant = "secondary" }) {
         <>
           <div className="metric-value-row">
             <span className={`metric-value${v ? "" : " metric-loading"}`}>{v ? v.value : "—"}</span>
-            {v?.unit && <span className="metric-unit">{v.unit}</span>}
+            {v?.unit && perspective ? (
+              <button type="button" className="metric-unit unit-button" onClick={() => setOpen("perspective")}
+                aria-label={`${v.unit}: put this number in perspective`}>
+                {v.unit}
+              </button>
+            ) : (
+              v?.unit && <span className="metric-unit">{v.unit}</span>
+            )}
             {primary && sub && id !== "supply" && <span className="metric-sub">{sub}</span>}
           </div>
 
@@ -65,7 +80,7 @@ export default function MetricCard({ id, variant = "secondary" }) {
       )}
 
       <div className="metric-foot">
-        <button className="link-button" onClick={() => setOpen(true)}>{explainer.title} →</button>
+        <button className="link-button" onClick={() => setOpen("explainer")}>{explainer.title} →</button>
         {m.updatedAt && (
           <time className={m.stale ? "is-stale" : ""} dateTime={new Date(m.updatedAt).toISOString()}>
             {m.stale ? "Stale · " : "Updated "}{fmtTime(m.updatedAt)}
@@ -73,7 +88,7 @@ export default function MetricCard({ id, variant = "secondary" }) {
         )}
       </div>
 
-      <ExplainerModal explainer={open ? explainer : null} onClose={close} />
+      <ExplainerModal explainer={modal} onClose={close} />
     </article>
   )
 }
