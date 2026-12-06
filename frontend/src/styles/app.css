@@ -303,12 +303,12 @@ main { flex: 1; }
 .block-wave-base { right: 0; }
 .block-wave-band {
   position: absolute; top: 0; left: 0; height: 100%; width: var(--band-w); overflow: hidden;
-  will-change: transform; animation: waveBand 1.7s cubic-bezier(0.3, 0, 0.3, 1) both;
+  will-change: transform; animation: waveBand 2.5s cubic-bezier(0.3, 0, 0.3, 1) both;
   -webkit-mask-image: linear-gradient(to right, transparent, #000 35%, #000 65%, transparent);
   mask-image: linear-gradient(to right, transparent, #000 35%, #000 65%, transparent);
 }
-.block-wave-lit { width: var(--wave-w); will-change: transform; animation: waveLit 1.7s cubic-bezier(0.3, 0, 0.3, 1) both; }
-.block-wave-band.is-block, .block-wave-band.is-block > .block-wave-lit { animation-duration: 1.9s; }
+.block-wave-lit { width: var(--wave-w); will-change: transform; animation: waveLit 2.5s cubic-bezier(0.3, 0, 0.3, 1) both; }
+.block-wave-band.is-block, .block-wave-band.is-block > .block-wave-lit { animation-duration: 2.8s; }
 /* The band travels right → left; the lit image counter-moves so it stays fixed to the page. */
 @keyframes waveBand { from { transform: translateX(var(--wave-w)); } to { transform: translateX(calc(-1 * var(--band-w))); } }
 @keyframes waveLit { from { transform: translateX(calc(-1 * var(--wave-w))); } to { transform: translateX(var(--band-w)); } }
