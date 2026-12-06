@@ -32,15 +32,21 @@ def cache_set(key: str, value: Any, ttl: int):
 
 async def fetch_json(url: str, timeout: float = 10.0):
     async with httpx.AsyncClient() as client:
-        response = await client.get(url, timeout=timeout)
-        response.raise_for_status()
-        return response.json()
+        try:
+            response = await client.get(url, timeout=timeout)
+            response.raise_for_status()
+            return response.json()
+        except Exception as e:
+            raise HTTPException(status_code=502, detail=f"Upstream error: {str(e)}")
 
 async def fetch_text(url: str, timeout: float = 10.0):
     async with httpx.AsyncClient() as client:
-        response = await client.get(url, timeout=timeout)
-        response.raise_for_status()
-        return response.text
+        try:
+            response = await client.get(url, timeout=timeout)
+            response.raise_for_status()
+            return response.text
+        except Exception as e:
+            raise HTTPException(status_code=502, detail=f"Upstream error: {str(e)}")
 
 async def sample_once():
     try:
