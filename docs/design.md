@@ -32,10 +32,11 @@ The source of truth for how the site looks. Implement these as CSS custom proper
 | `--link-hover` | `#F09A75` | Link hover |
 | `--chart-secondary` | `#6E8FAE` | Sparklines on secondary metrics |
 | `--prose` | `#DDE3E8` | Article body text |
+| `--event-block` | `#6FA58A` | **Event colour: "a block arrived" only.** The green block wave. Never used for changes, gains or status |
 
 Rules:
 - `--accent` (#B85C38) is **never used for small text**; it fails 4.5:1 on dark. Use `--link` for text.
-- **No red/green for changes.** Direction is shown with neutral arrows (↑ ↓) in `--text-tertiary`. A negative difficulty adjustment is not bad news.
+- **No red/green for changes.** Direction is shown with neutral arrows (↑ ↓) in `--text-tertiary`. A negative difficulty adjustment is not bad news. (`--event-block` is green, but it marks an event, a block arriving, and is never used for direction or status.)
 - All text meets WCAG AA (4.5:1) against its background.
 
 ## Typography
@@ -85,6 +86,16 @@ Scale (px):
 
 **Article card**: tag (mono, uppercase, `--link`) → serif title 22px → dek 14px → meta (read time · date) pinned to bottom.
 
+**Unit buttons**: on metric cards whose unit has a perspective (EH/s, T), the unit is a button styled like explainer links (`--link`, dashed underline, lightens on hover). It opens a pop-up that puts the *live* value in perspective. Every figure is calculated from the current value; outside constants (e.g. world population) are cited in `frontend/src/content/constants.js`.
+
+**Chain strip (home, between the intro and the metric cards)**: the last 8 blocks, oldest left, newest right (tagged LATEST). Tile: time since previous block (mono, small, top; negative intervals shown as-is), **block height** (22px, the main figure), `N tx · F% full` (bottom). A fill rises from the bottom by fullness (`--accent` at 27% with a `--link` top edge). Selected tile: `--label` ring. On a new block the row shifts left one slot and the new tile slides in from the right (0.7s). Clicking a tile shows a detail panel: height, pool, time found, transactions, fullness, and a reward bar (new coins in `--chart-secondary`, fees in `--accent`). Selection follows the newest block unless the user picked an older one.
+
+**Background block wave**: a static grid of faint block outlines (30 columns, 12 on phones) behind the top of every page, fading out downward. A wave of lit edges sweeps right to left (~1s across, 1.5–1.8s per column):
+- **green** (`--event-block`) when a new block arrives;
+- **blue** (`--label`) when the header's live indicator is clicked: a hidden, deliberately spam-friendly replay. Up to 4 blue and 2 green waves overlap; it makes no network requests.
+
+Implemented with CSS custom-property animations only (no per-frame JS, no animated blur or shadows), so idle cost is zero.
+
 **Live metric box (inside articles)**: a secondary-style card embedding one live figure with a link back to `/network`. Ties articles to the data.
 
 **Pull quote**: 24px italic, 2px `--accent` left rule.
@@ -94,8 +105,9 @@ Scale (px):
 ## Motion
 
 - Live dot: 2.4s opacity pulse, infinite.
-- Supply line: existing 2s pulse when a new block arrives.
-- Nothing else animates. Respect `prefers-reduced-motion` (disable both).
+- New block: supply line pulse (2s), chain strip shift (0.7s), green background wave.
+- Live-dot click: blue background wave.
+- Nothing else animates. Respect `prefers-reduced-motion`: all of the above are disabled.
 
 ## Explainers
 
