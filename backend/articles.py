@@ -182,7 +182,6 @@ class DraftNotFound(Exception):
 
 async def generate_draft(prompt: str) -> dict:
     raw = await generate_structured(prompt)
-    # slugify early so later steps see the clean slug
     if "slug" in raw:
         raw["slug"] = slugify(raw["slug"])
     errors = eval_article(raw)
@@ -213,13 +212,11 @@ async def approve_draft(draft_id: str, override: bool = False) -> dict:
         raise DraftNotFound("draft not found")
     item = pending[draft_id]
     raw = dict(item["article"])
-    # always validate schema; override never skips this
     try:
         validated = ArticleDraft.model_validate(raw)
         article = validated.model_dump(mode="json")
     except ValidationError as e:
         raise ValueError(f"schema invalid (override does not skip schema): {e.error_count()} errors")
-    # content checks (length, hype, sources, critic) can be overridden
     errors = []
     if not override:
         errors = eval_article(article)
@@ -228,6 +225,7 @@ async def approve_draft(draft_id: str, override: bool = False) -> dict:
             raise ValueError(f"eval failed: {errors}")
     article["published"] = date.today().isoformat()
     article["author"] = "Franklin Woodard"
+    article["ai_assisted"] = True
     existing = [a.get("slug") for a in load_articles()]
     article["slug"] = _dedupe_slug(article["slug"], existing)
     if override:
