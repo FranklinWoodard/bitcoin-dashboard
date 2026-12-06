@@ -4,9 +4,9 @@ import { useEffect, useState } from "react"
 
 const listeners = new Set()
 
-export function navigate(to) {
+export function navigate(to, { replace = false } = {}) {
   if (to === window.location.pathname) return
-  window.history.pushState({}, "", to)
+  window.history[replace ? "replaceState" : "pushState"]({}, "", to)
   window.scrollTo(0, 0)
   listeners.forEach(fn => fn())
 }
