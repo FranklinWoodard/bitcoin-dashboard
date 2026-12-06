@@ -1,57 +1,112 @@
 import json
 import os
+import re
 import time
 import uuid
+from datetime import date
 from pathlib import Path
-from typing import Any
+from typing import Literal
 import httpx
+from pydantic import BaseModel, HttpUrl, ValidationError, field_validator
 
 ARTICLES_PATH = Path(__file__).parent / "data" / "articles.json"
 PENDING_PATH = Path(__file__).parent / "data" / "pending_articles.json"
 ARTICLES_PATH.parent.mkdir(exist_ok=True)
 
 HYPE_WORDS = {"revolution", "moon", "guaranteed", "to the moon", "get rich", "lambo"}
+ALLOWED_METRICS = {"hashrate", "difficulty", "adjustment", "height", "nodes", "supply"}
+SLUG_RE = re.compile(r"^[a-z0-9-]{3,80}$")
+
+class Source(BaseModel):
+    title: str
+    url: HttpUrl
+
+class ArticleDraft(BaseModel):
+    slug: str
+    title: str
+    summary: str = ""
+    category: Literal["explainer", "in-the-wild", "skeptic"]
+    published: str
+    author: str
+    sources: list[Source]
+    body: str
+    why_it_mattered: str
+    notes: str = ""
+
+    @field_validator("slug")
+    @classmethod
+    def slug_ok(cls, v: str) -> str:
+        v = v.strip().lower()
+        if not SLUG_RE.match(v):
+            raise ValueError("slug must match ^[a-z0-9-]{3,80}$")
+        return v
+
+def _atomic_write(path: Path, data: str):
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(data)
+    os.replace(tmp, path)
 
 def load_articles() -> list[dict]:
     if not ARTICLES_PATH.exists():
         return []
     try:
         return json.loads(ARTICLES_PATH.read_text())
-    except Exception:
-        return []
+    except Exception as e:
+        raise RuntimeError(f"corrupt articles.json: {e}") from e
 
 def save_articles(articles: list[dict]):
-    ARTICLES_PATH.write_text(json.dumps(articles, indent=2))
+    _atomic_write(ARTICLES_PATH, json.dumps(articles, indent=2))
 
 def load_pending() -> dict:
     if not PENDING_PATH.exists():
         return {}
     try:
         return json.loads(PENDING_PATH.read_text())
-    except Exception:
-        return {}
+    except Exception as e:
+        raise RuntimeError(f"corrupt pending_articles.json: {e}") from e
 
 def save_pending(pending: dict):
-    PENDING_PATH.write_text(json.dumps(pending, indent=2))
+    _atomic_write(PENDING_PATH, json.dumps(pending, indent=2))
 
 def eval_article(article: dict) -> list[str]:
     errors = []
-    required = ["slug", "title", "category", "published", "author", "sources", "body", "why_it_mattered", "notes"]
-    for field in required:
-        if not article.get(field):
-            errors.append(f"missing {field}")
+    try:
+        ArticleDraft.model_validate(article)
+    except ValidationError as e:
+        errors.append(f"schema: {e.error_count()} validation errors")
+        return errors  # further checks need valid shape
     body = article.get("body", "")
     words = body.split()
     if len(words) < 200 or len(words) > 700:
         errors.append("body length outside 200-700 words")
-    if not article.get("sources") or not isinstance(article.get("sources"), list):
-        errors.append("sources must be a non-empty list")
     lower = body.lower()
     for word in HYPE_WORDS:
-        if word in lower:
+        if re.search(rf"\b{re.escape(word)}\b", lower):
             errors.append(f"hype word: {word}")
-    if "composite" in lower and "composite" not in article.get("notes", "").lower() and "composite" not in body[:200].lower():
-        errors.append("composite disclosure missing from start or notes")
+    # metric markers
+    for m in re.findall(r"\{\{metric:([a-z]+)\}\}", body):
+        if m not in ALLOWED_METRICS:
+            errors.append(f"unknown metric marker: {m}")
+    if "composite" in lower and "composite" not in article.get("notes", "").lower() and "composite" not in body[:300].lower():
+        errors.append("composite disclosure missing")
+    return errors
+
+async def check_sources(article: dict) -> list[str]:
+    errors = []
+    async with httpx.AsyncClient(timeout=5.0, follow_redirects=True) as client:
+        for s in article.get("sources", []):
+            url = str(s.get("url", ""))
+            if not url:
+                errors.append("source missing url")
+                continue
+            try:
+                r = await client.head(url)
+                if r.status_code >= 400:
+                    r = await client.get(url)
+                if r.status_code >= 400:
+                    errors.append(f"source unreachable: {url}")
+            except Exception:
+                errors.append(f"source check failed: {url}")
     return errors
 
 async def call_llm(messages: list[dict], temperature: float = 0.3) -> str:
@@ -81,11 +136,12 @@ You are writing a short, understated educational article about Bitcoin for skept
 Return ONLY valid JSON with these exact keys:
 slug, title, summary, category (one of: explainer, in-the-wild, skeptic),
 published (YYYY-MM-DD), author, sources (array of {{title, url}}),
-body (Markdown, 300-600 words),
+body (Markdown, 300-600 words; only ## ### headings, paragraphs, - or 1. lists, > quotes, **bold**, *italic*, [links](https://...);
+may include a line that is only {{{{metric:NAME}}}} where NAME is hashrate|difficulty|adjustment|height|nodes|supply),
 why_it_mattered (one sentence), notes.
 
-No hype. No price talk. Cite sources for factual claims. Prefer primary sources.
-If the piece is a composite, say so in the first paragraph and in notes.
+No hype. No price talk. Cite real sources. Prefer primary sources.
+If composite, disclose in the first paragraph and notes.
 
 Topic:
 {prompt}
@@ -96,26 +152,37 @@ Topic:
 async def critic_pass(prompt: str, article: dict) -> dict:
     rubric = f"""
 You are a strict critic for an educational Bitcoin site aimed at skeptics.
-Score the draft 1-5 on: accuracy, sourcing, understatement, usefulness to a skeptic.
+Score 1-5 on accuracy, sourcing, understatement, usefulness to a skeptic.
 Return ONLY JSON: {{"score": int, "problems": [string], "pass": bool}}
-pass is true only if score >= 4 and problems is empty or only trivial.
+pass true only if score >= 4 and problems empty or trivial.
 
-Original prompt: {prompt}
-
-Draft:
-{json.dumps(article, indent=2)}
+Prompt: {prompt}
+Draft: {json.dumps(article)}
 """
-    content = await call_llm([{"role": "user", "content": rubric}], temperature=0.1)
-    return json.loads(content)
+    try:
+        content = await call_llm([{"role": "user", "content": rubric}], temperature=0.1)
+        return json.loads(content)
+    except Exception as e:
+        return {"score": 0, "problems": [f"critic error: {e}"], "pass": False}
+
+def _dedupe_slug(slug: str, existing: list[str]) -> str:
+    if slug not in existing:
+        return slug
+    i = 2
+    while f"{slug}-{i}" in existing:
+        i += 1
+    return f"{slug}-{i}"
 
 async def generate_draft(prompt: str) -> dict:
-    article = await generate_structured(prompt)
-    errors = eval_article(article)
-    critic = await critic_pass(prompt, article)
+    raw = await generate_structured(prompt)
+    errors = eval_article(raw)
+    if not errors:
+        errors.extend(await check_sources(raw))
+    critic = await critic_pass(prompt, raw)
     draft_id = str(uuid.uuid4())[:8]
     pending = load_pending()
     pending[draft_id] = {
-        "article": article,
+        "article": raw,
         "eval_errors": errors,
         "critic": critic,
         "prompt": prompt,
@@ -124,21 +191,32 @@ async def generate_draft(prompt: str) -> dict:
     save_pending(pending)
     return {
         "draft_id": draft_id,
-        "article": article,
+        "article": raw,
         "eval_errors": errors,
         "critic": critic,
         "ready_for_approval": len(errors) == 0 and critic.get("pass") is True
     }
 
-def approve_draft(draft_id: str) -> dict:
+def approve_draft(draft_id: str, override: bool = False) -> dict:
     pending = load_pending()
     if draft_id not in pending:
         raise ValueError("draft not found")
-    item = pending.pop(draft_id)
-    article = item["article"]
+    item = pending[draft_id]
+    article = dict(item["article"])
+    errors = eval_article(article)
+    if errors and not override:
+        raise ValueError(f"eval failed: {errors}")
+    # server-owned fields
+    article["published"] = date.today().isoformat()
+    article["author"] = "Franklin Woodard"
+    existing = [a.get("slug") for a in load_articles()]
+    article["slug"] = _dedupe_slug(article.get("slug", "article"), existing)
+    if override:
+        article["overridden"] = True
     article["approved_at"] = int(time.time())
     articles = load_articles()
     articles.append(article)
     save_articles(articles)
+    pending.pop(draft_id, None)
     save_pending(pending)
     return article
