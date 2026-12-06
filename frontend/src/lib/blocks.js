@@ -38,6 +38,8 @@ export function useRecentBlocks(blockSeq, limit = 8) {
 }
 
 export const fmtInterval = seconds => {
+  // null: the previous block's time isn't known, so no interval is claimed.
+  if (seconds === null || seconds === undefined) return "—"
   const sign = seconds < 0 ? "−" : "+"
   const s = Math.abs(seconds)
   return `${sign}${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`
