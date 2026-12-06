@@ -56,7 +56,7 @@ Ownership can change: the current assignment is whatever the open Issues say.
 
 ```
 backend/     FastAPI (Python 3.12+). main.py holds the /api/* metric endpoints.
-frontend/    React 19 + Vite. src/App.jsx is the current single-page dashboard.
+frontend/    React 19 + Vite. src/pages (routes), src/components, src/lib (data, router), src/styles (tokens.css = design tokens).
 docs/        Architecture and design records.
 ```
 
