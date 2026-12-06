@@ -1,4 +1,5 @@
 import MetricsGrid from "../components/MetricsGrid"
+import ChainStrip from "../components/ChainStrip"
 import ArticleCard from "../components/ArticleCard"
 import Link from "../components/Link"
 import { useArticles } from "../lib/articles"
@@ -19,6 +20,7 @@ export default function Home() {
         </p>
       </section>
 
+      <ChainStrip />
       <MetricsGrid />
 
       {latest.length > 0 && (
