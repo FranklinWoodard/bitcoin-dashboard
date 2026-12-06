@@ -198,7 +198,7 @@ async def metric_history(metric: str, days: int = 30):
 async def health():
     return {"status": "ok", "cache_keys": list(_cache.keys())}
 
-SEED_ARTICLES = []  # seeds can be re-added; generated ones come from JSON
+SEED_ARTICLES = []
 
 def all_articles():
     return SEED_ARTICLES + load_articles()
@@ -247,13 +247,14 @@ async def approve_article(
     if not ADMIN_KEY or not x_admin_key or not secrets.compare_digest(x_admin_key, ADMIN_KEY):
         raise HTTPException(status_code=401, detail="Unauthorized")
     draft_id = body.get("draft_id", "").strip()
+    override = bool(body.get("override", False))
     if not draft_id:
         raise HTTPException(status_code=400, detail="draft_id required")
     try:
-        article = approve_draft(draft_id)
+        article = approve_draft(draft_id, override=override)
         return {"status": "approved", "article": article}
-    except ValueError:
-        raise HTTPException(status_code=404, detail="draft not found")
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         log.exception("approve failed")
         raise HTTPException(status_code=500, detail=str(e))
