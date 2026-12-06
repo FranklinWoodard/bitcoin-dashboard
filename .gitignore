@@ -19,3 +19,6 @@ dist/
 
 # Private collaboration notes (keep local only)
 docs/collaboration-log.md
+
+# Metric history data
+backend/data/
