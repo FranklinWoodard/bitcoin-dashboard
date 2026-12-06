@@ -10,6 +10,8 @@ const initial = Object.fromEntries(
 export default function MetricsProvider({ children }) {
   const [state, setState] = useState(initial)
   const [newBlock, setNewBlock] = useState(false)
+  // Increments once per new block: the single trigger for the strip, the green wave and the supply pulse.
+  const [blockSeq, setBlockSeq] = useState(0)
   const lastHeight = useRef(null)
 
   useEffect(() => {
@@ -39,6 +41,7 @@ export default function MetricsProvider({ children }) {
           const h = data.blockHeight
           if (lastHeight.current !== null && h !== lastHeight.current) {
             setNewBlock(true)
+            setBlockSeq(n => n + 1)
             clearTimeout(pulseTimer)
             pulseTimer = setTimeout(() => setNewBlock(false), 2000)
           }
@@ -64,7 +67,7 @@ export default function MetricsProvider({ children }) {
   }, [])
 
   return (
-    <MetricsContext.Provider value={{ metrics: state, newBlock }}>
+    <MetricsContext.Provider value={{ metrics: state, newBlock, blockSeq }}>
       {children}
     </MetricsContext.Provider>
   )
