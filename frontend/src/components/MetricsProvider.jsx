@@ -20,13 +20,16 @@ export default function MetricsProvider({ children }) {
       try {
         const data = await getJSON(METRICS[key].path)
         if (cancelled) return
-        // Backend marks a hard-coded fallback with `cached: true`: not live data.
-        const fallback = data?.cached === true
+        // The backend may serve its last known value with `stale: true` when the
+        // upstream source is down, and an `updated` time (unix seconds) for when the
+        // value was actually read. Show that time, not when we received it.
+        const fallback = data?.stale === true
+        const readAt = typeof data?.updated === "number" ? data.updated * 1000 : null
         setState(s => ({
           ...s,
           [key]: {
             data,
-            updatedAt: fallback ? s[key].updatedAt : Date.now(),
+            updatedAt: readAt ?? (fallback ? s[key].updatedAt : Date.now()),
             stale: fallback,
             error: null,
             fallback,
