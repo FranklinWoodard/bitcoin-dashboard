@@ -33,7 +33,6 @@ def get_history(metric: str, days: int = 30) -> List[Dict[str, Any]]:
             "SELECT ts, value FROM metrics WHERE metric = ? AND ts >= ? ORDER BY ts ASC",
             (metric, cutoff)
         ).fetchall()
-    # Simple downsample to ~180 points
     if len(rows) <= 180:
         return [{"t": r[0], "v": r[1]} for r in rows]
     step = max(1, len(rows) // 180)
