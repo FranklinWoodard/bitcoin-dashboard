@@ -278,16 +278,38 @@ main { flex: 1; }
 .chain-height { font-size: 22px; font-weight: 600; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
 .chain-caption { font-size: 11px; color: var(--text-tertiary); }
 .chain-bottom { font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
-.chain-detail { margin-top: 12px; padding: 20px 24px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px; }
+.chain-detail { margin-top: 12px; padding: 20px 24px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px 24px; }
+.chain-field--wide { grid-column: span 3; }
+.chain-field-label { display: flex; align-items: center; gap: 6px; }
 .chain-detail p { margin: 0; }
 .chain-detail-value { margin-top: 6px !important; font-size: 20px; font-weight: 600; }
 .chain-detail-sub { margin-top: 4px !important; font-family: var(--font-mono); font-size: 12px; color: var(--text-muted); }
-.chain-detail-reward { grid-column: span 2; }
 .chain-detail-note { grid-column: 1 / -1; font-size: 13px; line-height: 1.6; color: var(--text-tertiary); }
 .reward-bar { margin-top: 10px; height: 10px; border-radius: 5px; overflow: hidden; display: flex; background: var(--surface-raised); }
 .reward-subsidy { background: var(--chart-secondary); }
 .reward-fees { flex: 1; background: var(--accent); }
 .reward-legend { display: flex; justify-content: space-between; gap: 12px; margin-top: 8px; font-family: var(--font-mono); font-size: 12px; color: var(--text-tertiary); font-variant-numeric: tabular-nums; }
+
+/* ---------- Info tips ---------- */
+.infotip { position: relative; display: inline-flex; }
+.infotip-button {
+  width: 18px; height: 18px; padding: 0; border-radius: 50%; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: none; border: 1px solid var(--text-muted); color: var(--text-tertiary);
+  font: italic 600 11px/1 var(--font-serif); position: relative;
+}
+/* Invisible 44px hit area for touch, without enlarging the visible circle. */
+.infotip-button::after { content: ""; position: absolute; inset: -13px; }
+.infotip-button:hover, .infotip-button[aria-expanded="true"] { border-color: var(--link); color: var(--link); }
+.infotip-pop {
+  position: absolute; top: calc(100% + 10px); z-index: 20; width: min(320px, 80vw);
+  display: flex; flex-direction: column; gap: 6px; padding: 14px 16px;
+  background: var(--surface-raised); border: 1px solid var(--border); border-radius: 10px;
+  font-size: 13px; line-height: 1.6; color: var(--text-secondary); text-transform: none; letter-spacing: normal; font-weight: 400;
+}
+.infotip-pop strong { color: var(--text-primary); font-size: 13px; font-weight: 600; }
+.infotip-pop--start { left: -8px; }
+.infotip-pop--end { right: -8px; }
 
 /* ---------- Background block wave ---------- */
 /* Compositor-only: the grid is one pre-drawn image; a wave is a soft-edged band that
@@ -336,4 +358,7 @@ main { flex: 1; }
   .reader h1 { font-size: 34px; }
   .nav { gap: 20px; }
   .chain-detail { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .chain-field--wide { grid-column: 1 / -1; }
+  /* On phones the explainer opens as a sheet along the bottom of the screen. */
+  .infotip-pop, .infotip-pop--end { position: fixed; top: auto; bottom: 16px; left: 16px; right: 16px; width: auto; }
 }
