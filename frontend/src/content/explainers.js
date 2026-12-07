@@ -23,6 +23,13 @@ export const EXPLAINERS = {
   },
   supply: {
     title: "Why is the supply fixed?",
-    body: "New bitcoin are created only as a reward to the miner of each block. That reward halves every 210,000 blocks (roughly every four years), so issuance shrinks over time and stops around the year 2140, just under 21 million coins in total. The limit is part of the rules every node enforces; changing it would require most of the network to adopt different software. Some issued coins are known to be lost for good, so the amount actually usable is lower than this figure.",
+    paragraphs: [
+      "New bitcoin are created only as the reward for each block: 50 BTC at first, halving every 210,000 blocks (roughly every four years). Every node enforces this schedule, so the amount issued by any block height can be calculated exactly, and it rises by the current reward with every new block.",
+      "The schedule ends around the year 2140, just under 21 million: each halving rounds down to whole satoshis, so the real cap is 20,999,999.9769 BTC.",
+      "Slightly less exists than the schedule allows. About 180 BTC were never actually created: the very first block's 50 BTC can't be spent, two duplicate transactions in 2010 overwrote 100 BTC, and some miners claimed less than their full reward (about 29 BTC).",
+      "Separately, many coins are likely lost because their owners lost the keys. Estimates run past a million BTC, but those are guesses, and the coins still exist on the ledger, so they aren't subtracted here.",
+    ],
+    note: "Never-created figures: Coin Metrics, as of block 600,000 (2019).",
   },
+
 }

@@ -2,6 +2,9 @@
 import { fmtFixed, fmtInt, fmtSigned } from "./format"
 
 export const CAP = 21_000_000
+// The real cap: halvings round down to whole satoshis, so issuance ends just under 21M.
+export const CAP_SATS = 2_099_999_997_690_000
+const SATS = 100_000_000
 
 export const VIEWS = {
   hashrate: {
@@ -34,11 +37,18 @@ export const VIEWS = {
   },
   supply: {
     label: "Circulating supply",
-    view: d => ({
-      value: fmtInt(d.circulatingSupply),
-      unit: "BTC",
-      percent: d.percentMined,
-      remaining: CAP - Math.floor(d.circulatingSupply),
-    }),
+    view: d => {
+      // basis "protocol_schedule" = calculated from block height (#20); otherwise CoinGecko's estimate.
+      const schedule = d.basis === "protocol_schedule"
+      const issuedSats = typeof d.issuedSats === "number" ? d.issuedSats : Math.round(d.circulatingSupply * SATS)
+      return {
+        value: fmtInt(issuedSats / SATS),
+        unit: "BTC",
+        percent: (issuedSats / CAP_SATS) * 100,
+        remaining: (CAP_SATS - issuedSats) / SATS,
+        label: schedule ? "Issued supply" : "Circulating supply",
+        context: schedule ? "per protocol schedule" : "CoinGecko estimate",
+      }
+    },
   },
 }

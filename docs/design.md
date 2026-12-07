@@ -90,6 +90,10 @@ Scale (px):
 
 **Chain strip (home, between the intro and the metric cards)**: the last 8 blocks, oldest left, newest right (tagged LATEST). Tile: time since previous block (mono, small, top; negative intervals shown as-is), **block height** (22px, the main figure), `N tx · F% full` (bottom). A fill rises from the bottom by fullness (`--accent` at 27% with a `--link` top edge). Selected tile: `--label` ring. On a new block the row shifts left one slot and the new tile slides in from the right (0.7s). Clicking a tile shows a detail panel: height, pool, time found, transactions, fullness, and a reward bar (new coins in `--chart-secondary`, fees in `--accent`). Selection follows the newest block unless the user picked an older one.
 
+**Block detail fields and info buttons**: the panel under the chain strip shows one field per part of a block (block height, time since previous, transactions, fullness, found by, miner's reward). Each label has a small ⓘ button (18px circle, 44px touch area) that opens a short explainer popover: click to toggle, one open at a time, closes on Esc or an outside click. On phones it opens as a sheet along the bottom of the screen. The tiles themselves stay plain buttons (select a block); explainers live in the panel so buttons are never nested. Copy: `frontend/src/content/blockExplainers.js`.
+
+**Supply card labelling**: the label follows the data's source. With `basis: "protocol_schedule"` it reads "Issued supply · per protocol schedule"; otherwise "Circulating supply · CoinGecko estimate". "Left to mine" uses the real cap, 20,999,999.9769 BTC.
+
 **Background block wave**: a static grid of faint block outlines (30 columns, 12 on phones) behind the top of every page, fading out downward. A soft-edged band of lit outlines sweeps right to left across it (2.5s; 2.8s for green):
 - **green** (`--event-block`) when a new block arrives;
 - **blue** (`--label`) when the header's live indicator is clicked: a hidden, deliberately spam-friendly replay. Up to 4 blue and 2 green waves overlap; it makes no network requests.

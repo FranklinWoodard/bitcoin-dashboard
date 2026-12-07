@@ -14,7 +14,7 @@ export default function LiveMetricBox({ id }) {
   return (
     <aside className="card live-box">
       <div className="live-box-body">
-        <span className="label">{m.stale ? "Stale" : "Live"} · {spec.label}</span>
+        <span className="label">{m.stale ? "Stale" : "Live"} · {v?.label ?? spec.label}</span>
         <div className="metric-value-row">
           <span className="metric-value">{v ? v.value : "—"}</span>
           {v?.unit && <span className="metric-unit">{v.unit}</span>}
