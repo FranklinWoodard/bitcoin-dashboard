@@ -54,6 +54,16 @@ async def fetch_text(url: str, timeout: float = 10.0):
         except Exception as e:
             raise HTTPException(status_code=502, detail=f"Upstream error: {str(e)}")
 
+async def current_height() -> dict:
+    cached = cache_get("blockheight")
+    if cached:
+        return cached
+    data = await fetch_json("https://mempool.space/api/blocks/tip/height")
+    height = int(data)
+    result = {"blockHeight": height, "updated": int(time.time())}
+    cache_set("blockheight", result, 15)
+    return result
+
 async def sample_once():
     try:
         data = await fetch_json("https://mempool.space/api/v1/mining/hashrate/3d")
@@ -72,8 +82,8 @@ async def sample_once():
         log.warning("difficulty sample failed: %s", e)
     height = None
     try:
-        data = await fetch_json("https://mempool.space/api/blocks/tip/height")
-        height = data if isinstance(data, int) else data
+        h = await current_height()
+        height = h["blockHeight"]
         write_point("blockheight", float(height))
     except Exception as e:
         log.warning("blockheight sample failed: %s", e)
@@ -82,7 +92,6 @@ async def sample_once():
         write_point("nodes", float(data["total_nodes"]))
     except Exception as e:
         log.warning("nodes sample failed: %s", e)
-    # Supply is calculated from height; no external call
     if height is not None:
         try:
             sats = issued_sats(int(height))
@@ -154,14 +163,7 @@ async def get_difficulty():
 
 @app.get("/api/blockheight")
 async def get_blockheight():
-    cached = cache_get("blockheight")
-    if cached:
-        return cached
-    data = await fetch_json("https://mempool.space/api/blocks/tip/height")
-    height = data if isinstance(data, int) else data
-    result = {"blockHeight": height}
-    cache_set("blockheight", result, 15)
-    return result
+    return await current_height()
 
 @app.get("/api/nodes")
 async def get_nodes():
@@ -184,14 +186,8 @@ async def get_nodes():
 
 @app.get("/api/supply")
 async def get_supply():
-    height_cached = cache_get("blockheight")
-    if not height_cached:
-        # fall back to the same path /api/blockheight uses
-        data = await fetch_json("https://mempool.space/api/blocks/tip/height")
-        height = data if isinstance(data, int) else data
-        height_cached = {"blockHeight": height, "updated": int(time.time())}
-        cache_set("blockheight", height_cached, 15)
-    height = height_cached["blockHeight"]
+    height_data = await current_height()
+    height = height_data["blockHeight"]
     sats = issued_sats(int(height))
     result = {
         "circulatingSupply": sats / 100_000_000,
@@ -199,11 +195,10 @@ async def get_supply():
         "issuedSats": sats,
         "height": height,
         "basis": "protocol_schedule",
-        "updated": height_cached.get("updated", int(time.time()))
+        "updated": height_data["updated"]
     }
-    if height_cached.get("stale"):
+    if height_data.get("stale"):
         result["stale"] = True
-    cache_set("supply", result, 15)
     return result
 
 @app.get("/api/{metric}/history")
