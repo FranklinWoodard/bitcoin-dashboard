@@ -1,7 +1,9 @@
 // The last 8 blocks, oldest left, newest right (docs/design.md → Chain strip).
 import { useState } from "react"
 import { useMetrics } from "../lib/metrics"
-import { useRecentBlocks, fmtInterval, fullness, SATS } from "../lib/blocks"
+import { useRecentBlocks, fmtInterval, fullness, SATS, MAX_BLOCK_WEIGHT } from "../lib/blocks"
+import { BLOCK_EXPLAINERS } from "../content/blockExplainers"
+import InfoTip from "./InfoTip"
 import { fmtFixed, fmtInt, fmtTime } from "../lib/format"
 
 export default function ChainStrip() {
@@ -59,6 +61,19 @@ export default function ChainStrip() {
   )
 }
 
+function Field({ id, children, wide = false, align }) {
+  const e = BLOCK_EXPLAINERS[id]
+  return (
+    <div className={`chain-field${wide ? " chain-field--wide" : ""}`}>
+      <span className="chain-field-label">
+        <span className="label">{e.title}</span>
+        <InfoTip title={e.title} body={e.body} align={align} />
+      </span>
+      {children}
+    </div>
+  )
+}
+
 function BlockDetail({ block, stale, updatedAt }) {
   const fees = block.fees_sats / SATS
   const subsidy = block.subsidy_sats / SATS
@@ -66,18 +81,26 @@ function BlockDetail({ block, stale, updatedAt }) {
 
   return (
     <div className="card chain-detail">
-      <div>
-        <span className="label">Block</span>
+      <Field id="height">
         <p className="chain-detail-value num">{fmtInt(block.height)}</p>
-        <p className="chain-detail-sub">found by {block.pool?.name ?? "Unknown"} at {fmtTime(block.timestamp * 1000)}</p>
-      </div>
-      <div>
-        <span className="label">Size</span>
-        <p className="chain-detail-value num">{fmtInt(block.tx_count)} transactions</p>
-        <p className="chain-detail-sub">{fmtFixed(fullness(block.weight), 1)}% of maximum block weight</p>
-      </div>
-      <div className="chain-detail-reward">
-        <span className="label">Miner’s reward</span>
+        <p className="chain-detail-sub">found at {fmtTime(block.timestamp * 1000)}</p>
+      </Field>
+      <Field id="interval">
+        <p className="chain-detail-value num">{fmtInterval(block.interval)}</p>
+        <p className="chain-detail-sub">{block.interval === null ? "previous block not loaded" : "target average: 10 minutes"}</p>
+      </Field>
+      <Field id="transactions">
+        <p className="chain-detail-value num">{fmtInt(block.tx_count)}</p>
+        <p className="chain-detail-sub">including the miner’s reward</p>
+      </Field>
+      <Field id="fullness" align="end">
+        <p className="chain-detail-value num">{fmtFixed(fullness(block.weight), 1)}%</p>
+        <p className="chain-detail-sub">{fmtInt(block.weight)} of {fmtInt(MAX_BLOCK_WEIGHT)} weight units</p>
+      </Field>
+      <Field id="pool">
+        <p className="chain-detail-value">{block.pool?.name ?? "Unknown"}</p>
+      </Field>
+      <Field id="reward" wide>
         <div className="reward-bar" role="img" aria-label={`${fmtFixed(subsidy, 3)} BTC new coins and ${fmtFixed(fees, 4)} BTC fees`}>
           <span className="reward-subsidy" style={{ width: `${subsidyPct}%` }} />
           <span className="reward-fees" />
@@ -86,8 +109,8 @@ function BlockDetail({ block, stale, updatedAt }) {
           <span>{fmtFixed(subsidy, 3)} BTC new coins</span>
           <span>{fmtFixed(fees, 4)} BTC fees</span>
         </div>
-      </div>
-      {block.interval < 0 && (
+      </Field>
+      {block.interval !== null && block.interval < 0 && (
         <p className="chain-detail-note">
           This block’s timestamp is earlier than the one before it. Miners set timestamps themselves, and the rules
           allow some leeway, so they aren’t always in order.
