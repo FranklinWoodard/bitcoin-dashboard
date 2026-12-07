@@ -9,7 +9,7 @@ import secrets
 import logging
 from typing import Any
 from storage import write_point, get_history, prune_old
-from blocks import build_recent_blocks, cache_is_fresh
+from blocks import build_recent_blocks, cache_is_fresh, issued_sats
 from articles import (
     load_articles, generate_draft, approve_draft, DraftNotFound,
     list_pending, reject_draft
@@ -54,6 +54,16 @@ async def fetch_text(url: str, timeout: float = 10.0):
         except Exception as e:
             raise HTTPException(status_code=502, detail=f"Upstream error: {str(e)}")
 
+async def current_height() -> dict:
+    cached = cache_get("blockheight")
+    if cached:
+        return cached
+    data = await fetch_json("https://mempool.space/api/blocks/tip/height")
+    height = int(data)
+    result = {"blockHeight": height, "updated": int(time.time())}
+    cache_set("blockheight", result, 15)
+    return result
+
 async def sample_once():
     try:
         data = await fetch_json("https://mempool.space/api/v1/mining/hashrate/3d")
@@ -70,9 +80,10 @@ async def sample_once():
         write_point("difficulty", data["difficultyChange"])
     except Exception as e:
         log.warning("difficulty sample failed: %s", e)
+    height = None
     try:
-        data = await fetch_json("https://mempool.space/api/blocks/tip/height")
-        height = data if isinstance(data, int) else data
+        h = await current_height()
+        height = h["blockHeight"]
         write_point("blockheight", float(height))
     except Exception as e:
         log.warning("blockheight sample failed: %s", e)
@@ -81,11 +92,12 @@ async def sample_once():
         write_point("nodes", float(data["total_nodes"]))
     except Exception as e:
         log.warning("nodes sample failed: %s", e)
-    try:
-        data = await fetch_json("https://api.coingecko.com/api/v3/coins/bitcoin")
-        write_point("supply", data["market_data"]["circulating_supply"])
-    except Exception as e:
-        log.warning("supply sample failed: %s", e)
+    if height is not None:
+        try:
+            sats = issued_sats(int(height))
+            write_point("supply", sats / 100_000_000)
+        except Exception as e:
+            log.warning("supply sample failed: %s", e)
     try:
         prune_old(90)
     except Exception as e:
@@ -151,14 +163,7 @@ async def get_difficulty():
 
 @app.get("/api/blockheight")
 async def get_blockheight():
-    cached = cache_get("blockheight")
-    if cached:
-        return cached
-    data = await fetch_json("https://mempool.space/api/blocks/tip/height")
-    height = data if isinstance(data, int) else data
-    result = {"blockHeight": height}
-    cache_set("blockheight", result, 15)
-    return result
+    return await current_height()
 
 @app.get("/api/nodes")
 async def get_nodes():
@@ -181,16 +186,19 @@ async def get_nodes():
 
 @app.get("/api/supply")
 async def get_supply():
-    cached = cache_get("supply")
-    if cached:
-        return cached
-    data = await fetch_json("https://api.coingecko.com/api/v3/coins/bitcoin")
-    circulating = data["market_data"]["circulating_supply"]
+    height_data = await current_height()
+    height = height_data["blockHeight"]
+    sats = issued_sats(int(height))
     result = {
-        "circulatingSupply": circulating,
-        "percentMined": round((circulating / 21_000_000) * 100, 2)
+        "circulatingSupply": sats / 100_000_000,
+        "percentMined": round((sats / 100_000_000 / 21_000_000) * 100, 2),
+        "issuedSats": sats,
+        "height": height,
+        "basis": "protocol_schedule",
+        "updated": height_data["updated"]
     }
-    cache_set("supply", result, 600)
+    if height_data.get("stale"):
+        result["stale"] = True
     return result
 
 @app.get("/api/{metric}/history")

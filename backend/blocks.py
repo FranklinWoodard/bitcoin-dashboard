@@ -1,4 +1,4 @@
-"""Pure helpers for GET /api/blocks/recent (#12). No I/O, so they're easy to test."""
+"""Pure helpers for GET /api/blocks/recent (#12) and supply calculation (#20). No I/O, so they're easy to test."""
 
 SATS_PER_BTC = 100_000_000
 HALVING_INTERVAL = 210_000
@@ -10,6 +10,25 @@ def subsidy_sats(height: int) -> int:
     if halvings >= 64:
         return 0
     return (50 * SATS_PER_BTC) >> halvings
+
+
+def issued_sats(height: int) -> int:
+    """Total sats issued by the protocol schedule at the given height.
+
+    Counts height + 1 blocks (genesis is height 0). Integer arithmetic only.
+    """
+    if height < 0:
+        return 0
+    blocks = height + 1
+    total = 0
+    era = 0
+    while blocks > 0 and era < 64:
+        in_era = min(blocks, HALVING_INTERVAL)
+        subsidy = (50 * SATS_PER_BTC) >> era
+        total += in_era * subsidy
+        blocks -= in_era
+        era += 1
+    return total
 
 
 def build_recent_blocks(raw: list[dict], limit: int) -> list[dict]:
