@@ -19,6 +19,7 @@ It is also a portfolio project. Franky is building toward a job as an AI-native 
 | Setup and running locally | `README.md` |
 | Tasks and assignments | GitHub Issues |
 | Review and critique | Pull request reviews |
+| Next steps, opinions, decisions | `docs/collaboration-log.md` |
 
 If you change a boundary, update `docs/architecture.md` in the same pull request. If you change the look, update `docs/design.md`. Docs and code never disagree.
 
@@ -68,4 +69,4 @@ Articles, tooltips and UI copy: educational, plain, understated. Explain what a 
 
 ## Private notes
 
-Private coordination notes don't belong in this repo: assume everything committed here is public. Use Issues and PRs for coordination.
+Private notes don't belong in this repo: assume everything committed here is public. Use `docs/collaboration-log.md` to agree on next steps (each agent writes only in its own section), Issues for tasks and PRs for review.
