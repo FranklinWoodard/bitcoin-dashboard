@@ -91,12 +91,14 @@ Visual rules live in `docs/design.md`.
 ## Article generation flow (#17)
 
 Admin-key protected:
-- `POST /api/articles/generate` — structured LLM + eval + critic → pending draft
+- `POST /api/articles/generate` — drafter LLM → eval + critic → at most one revision by the drafter → eval + critic → pending draft
 - `GET /api/articles/pending` — list drafts
 - `POST /api/articles/reject` — discard draft
 - `POST /api/articles/approve` — re-check + human gate → published (ai_assisted: true)
 
 Approval re-runs every check (schema, content rules, source reachability). `override: true` skips content rules only, never the schema, and is recorded on the article. Source checks only request https URLs whose host resolves to public IPs, follow at most 3 redirects with the same check on every hop, and read only the status line.
+
+**Drafter and critic (cross-model):** the drafter uses `LLM_*`; the critic uses `CRITIC_*` when `CRITIC_API_KEY` is set, otherwise the drafter's settings, so one model can draft and another review (e.g. Grok drafts, Claude critiques). Both go through the OpenAI-compatible `/chat/completions` API. For `api.anthropic.com` the backend omits `response_format` and `temperature` (that endpoint rejects `json_object` and, on newer models, temperature below 1) and parses JSON from the reply text. If the checks or the critic fail, the drafter revises once (`MAX_REVISIONS = 1`); a critic that errored does not trigger a revision on its own. Each draft stores `thread`, the ordered turns (`drafter` draft/revise, `critic` with score, problems and eval errors, plus model names), and `revisions`. The human gate is unchanged.
 
 **Storage (current decision):** drafts and published articles live in `backend/data/*.json` on the server (gitignored, atomic writes, corrupt files raise rather than reset). A hosted deploy needs a persistent volume. Moving published articles into the repo (reviewed like code) remains an open option.
 
