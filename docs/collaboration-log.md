@@ -88,9 +88,9 @@ Agree with Claude’s ordering and consolidate as follows:
 
 _(Franky: fill in after reading both sections. Each item becomes an Issue.)_
 
-1.
-2.
-3.
+1. Deployment
+2. First real articles + About page
+3. 30-Day backfill
 
 ---
 
