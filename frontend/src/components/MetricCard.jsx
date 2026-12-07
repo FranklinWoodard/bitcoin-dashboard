@@ -37,8 +37,8 @@ export default function MetricCard({ id, variant = "secondary" }) {
   return (
     <article className={`card metric metric--${variant}`}>
       <div className="metric-top">
-        <span className="label">{spec.label}</span>
-        {primary && id === "supply" && <span className="metric-context">of 21,000,000</span>}
+        <span className="label">{v?.label ?? spec.label}</span>
+        {primary && id === "supply" && v?.context && <span className="metric-context">{v.context}</span>}
         {primary && id !== "supply" && history && <span className="metric-context">30 days</span>}
       </div>
 
@@ -65,7 +65,7 @@ export default function MetricCard({ id, variant = "secondary" }) {
 
           {id === "supply" && primary && v ? (
             <div>
-              <div className="supply-track" role="img" aria-label={`${v.percent}% of 21 million issued`}>
+              <div className="supply-track" role="img" aria-label={`${fmtFixed(v.percent, 2)}% of the 21 million cap issued`}>
                 <div className="supply-fill" style={{ width: `${v.percent}%` }} />
               </div>
               <div className={`supply-legend${newBlock ? " pulse" : ""}`}>
