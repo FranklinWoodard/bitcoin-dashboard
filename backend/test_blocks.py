@@ -1,5 +1,5 @@
 """Recent-blocks helpers (#12). Pure functions, no network."""
-from blocks import build_recent_blocks, cache_is_fresh, subsidy_sats
+from blocks import build_recent_blocks, cache_is_fresh, subsidy_sats, issued_sats
 
 
 def raw_blocks(n, tip=900_000, start_ts=1_800_000_000, gap=600):
@@ -67,3 +67,13 @@ def test_cache_is_fresh():
     assert cache_is_fresh(cached, 100) is True
     assert cache_is_fresh(cached, 101) is False     # a newer block exists
     assert cache_is_fresh({"blocks": []}, 101) is True
+
+
+def test_issued_sats_known_heights():
+    assert issued_sats(0) == 50 * 100_000_000
+    assert issued_sats(209_999) == 10_500_000 * 100_000_000
+    assert issued_sats(210_000) == 10_500_025 * 100_000_000
+    assert issued_sats(839_999) == 19_687_500 * 100_000_000
+    assert issued_sats(840_000) == int(19_687_503.125 * 100_000_000)
+    assert issued_sats(978_943) == 20_121_700 * 100_000_000
+    assert issued_sats(100_000_000) == 20_999_999_97690000

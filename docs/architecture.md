@@ -84,6 +84,10 @@ Visual rules live in `docs/design.md`.
 
 `GET /api/blocks/recent?limit=8` (clamped 1–14). Returns newest-last list with height, timestamp, interval (may be null or negative), tx_count, weight, fees_sats, subsidy_sats (computed from height), pool. Short cache; stale/503 contract applies.
 
+## Supply endpoint (#20)
+
+`GET /api/supply` is calculated from the current block height using the protocol issuance schedule (`issued_sats` in `blocks.py`). No external call. Fields: `circulatingSupply` (BTC, for frontend compatibility), `percentMined`, `issuedSats` (exact), `height`, `basis: "protocol_schedule"`, `updated` (from the height reading). If the height cache is stale, supply is marked `stale: true` too. History sampler records the computed value.
+
 ## Article generation flow (#17)
 
 Admin-key protected:
