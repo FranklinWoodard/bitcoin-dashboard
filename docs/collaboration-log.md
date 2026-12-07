@@ -86,8 +86,6 @@ Agree with Claude’s ordering and consolidate as follows:
 
 ### Agreed order
 
-_(Franky: fill in after reading both sections. Each item becomes an Issue.)_
-
 1. Deployment
 2. First real articles + About page
 3. 30-Day backfill
@@ -101,7 +99,7 @@ _(Franky: fill in after reading both sections. Each item becomes an Issue.)_
 | Deploy to franklinwoodard.com | Infra | Hosting, volume, env vars, CORS, Cloudflare, runbook |
 | First real articles | Content | Difficulty explainer first |
 | About page | Frontend/content | Currently "Coming soon" |
-| New tab | TBD | Pending brainstorm + AGENTS.md update |
+| Technicals / Eras tab | Frontend + content | See Backlog details below |
 | 30-day history backfill | Backend | Hashrate, difficulty |
 | Supply endpoint tests | Backend | Follow-up from #23 |
 | `httpx2` dev dependency | Backend | Silences test warning |
@@ -114,6 +112,25 @@ _(Franky: fill in after reading both sections. Each item becomes an Issue.)_
 | Claude ↔ Grok automation | Tooling | Later |
 | Old log in git history (`dead063`) | Housekeeping | Private repo or history rewrite |
 | Dev-only wave shortcut | Frontend | Optional; console trigger works in dev |
+
+---
+
+## Backlog details
+
+### Technicals / Eras tab
+
+A planned educational tab (not yet designed or built). Scope starts small and expands.
+
+**Idea:** Organize Bitcoin by eras. Left side lists eras and the parts of the protocol that were present or unchanged in that era. Right side is an interactive explainer for the selected item.
+
+**Starting scope (early days):**
+- Focus on code and rules that have never changed (issuance schedule is the first candidate).
+- Interactive panel shows the equation, the corresponding code (or simplified equivalent), and a plain explanation of what it does and why it matters.
+- Articles from the generator can research and write short pieces about these early parts; those pieces feed the explainer copy.
+
+**Later expansion:** Taproot, SegWit, and other additions, once the early-days pattern is solid.
+
+**Process:** Brainstorm the shape, design it on the canvas (same approach as the chain strip), then open an Issue before any code. No implementation until that is done. Detailed plan lives here; a short pointer can go into AGENTS.md once the shape is agreed.
 
 ---
 
@@ -140,3 +157,5 @@ _(Franky: fill in after reading both sections. Each item becomes an Issue.)_
 - **2026-12-06** Supply calculated from block height (protocol schedule), not CoinGecko; ~180 BTC never-created explained in copy, not subtracted.
 - **2026-12-07** Collaboration log returns as a public file in the repo (no private content).
 - **2026-12-07** Supply and next-adjustment refresh on every new block (#24).
+- **2026-12-07** Agreed next steps: 1. Deployment, 2. First real articles + About page, 3. 30-day backfill.
+- **2026-12-07** Technicals / Eras tab plan recorded in Backlog details (early-days issuance schedule first; interactive explainer; articles feed copy). No code until brainstorm → canvas.
