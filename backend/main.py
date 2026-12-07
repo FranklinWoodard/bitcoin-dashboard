@@ -119,9 +119,16 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Bitcoin Network Dashboard API", lifespan=lifespan)
 
+# Browser origins allowed to call the API. Local dev by default; add the production
+# site at deploy time, e.g. ALLOWED_ORIGINS="https://franklinwoodard.com".
+DEFAULT_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"]
+ALLOWED_ORIGINS = DEFAULT_ORIGINS + [
+    o.strip() for o in os.environ.get("ALLOWED_ORIGINS", "").split(",") if o.strip()
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173"],
+    allow_origins=ALLOWED_ORIGINS,
     allow_methods=["*"],
     allow_headers=["*"],
 )
