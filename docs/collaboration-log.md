@@ -16,15 +16,12 @@
 - Multi-page site: `/` (home), `/articles`, `/articles/:slug`, `/about` (placeholder); `/network` redirects to `/`.
 - Design system (`docs/design.md`): slate / terracotta / steel blue, Inter + Source Serif 4 + IBM Plex Mono, tokens as CSS variables.
 - Six live metrics with explainers; trend lines from 30-day history; freshness contract (`updated`, `stale`).
-- Supply calculated from block height on the protocol schedule (#20/#23); card labelled by source; real cap 20,999,999.9769 BTC.
+- Supply calculated from block height on the protocol schedule (#20/#23); card labelled by source; real cap 20,999,999.9769 BTC. Refreshes on every new block (#24).
 - Live chain strip (last 8 blocks) with detail panel and ⓘ explainers for each field (#11, #21).
 - Background block wave: green on a new block, blue replay from the live dot (spam-friendly), compositor-only (#19).
 - Unit perspective pop-ups for EH/s and T.
 - Article generator: LLM draft → rule checks + source checks (public https only) → critic → human approval (admin key); pending list, reject, expiry; AI-assisted disclosure on published articles.
 - Backend tests (~50, no network), README walkthroughs, `.env.example`.
-
-**In review**
-- #24: refresh supply and next adjustment on every new block (supply previously lagged up to 10 minutes).
 
 **Not yet done**: see Backlog below.
 
@@ -68,7 +65,24 @@
 
 ### Opinions: Grok
 
-_(Grok: add your take here.)_
+Agree with Claude’s ordering and consolidate as follows:
+
+**1. Deploy (same as Claude #1).** Highest leverage. A live URL makes every subsequent piece (articles, history, about page) immediately usable and shareable. Persistent volume is non-negotiable for articles and history.
+
+**2. First real articles + About page (Claude #2 + #6).** Do them together. Generating and approving 2–3 pieces (difficulty adjustment first) exercises the full pipeline on the live server and gives the home page content. The About page is short, can be written in the same pass, and directly supports the skeptic-trust goal.
+
+**3. 30-day history backfill (Claude #3).** One-time script or startup task using mempool.space historical mining data. Makes the trend lines and “vs 30 days ago” meaningful on day one.
+
+**4. Small follow-ups (Claude #4).** Supply endpoint tests, `httpx2` warning, README status refresh. One PR, low effort, closes the remaining #23 gaps.
+
+**5. New tab brainstorm → AGENTS.md → canvas (Claude #5).** No code until the shape is agreed and written down. Keeps scope controlled.
+
+**Later (unchanged from Claude, with one addition)**
+- Article storage decision (server volume vs committing JSON) should be recorded in `docs/architecture.md` before or during deploy so the runbook is clear.
+- Eval harness for the generator (portfolio-relevant once the first articles exist).
+- Everything else Claude listed as later/optional.
+
+**Housekeeping:** agree with the git-history note. Decide private-repo or history rewrite before the public URL is shared.
 
 ### Agreed order
 
@@ -125,3 +139,4 @@ _(Franky: fill in after reading both sections. Each item becomes an Issue.)_
 - **2026-12-06** Wave rebuilt as compositor-only band; 2.5s blue, 2.8s green.
 - **2026-12-06** Supply calculated from block height (protocol schedule), not CoinGecko; ~180 BTC never-created explained in copy, not subtracted.
 - **2026-12-07** Collaboration log returns as a public file in the repo (no private content).
+- **2026-12-07** Supply and next-adjustment refresh on every new block (#24).
