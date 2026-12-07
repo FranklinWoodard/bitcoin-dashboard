@@ -9,7 +9,7 @@ import secrets
 import logging
 from typing import Any
 from storage import write_point, get_history, prune_old
-from blocks import build_recent_blocks, cache_is_fresh
+from blocks import build_recent_blocks, cache_is_fresh, issued_sats
 from articles import (
     load_articles, generate_draft, approve_draft, DraftNotFound,
     list_pending, reject_draft
@@ -70,6 +70,7 @@ async def sample_once():
         write_point("difficulty", data["difficultyChange"])
     except Exception as e:
         log.warning("difficulty sample failed: %s", e)
+    height = None
     try:
         data = await fetch_json("https://mempool.space/api/blocks/tip/height")
         height = data if isinstance(data, int) else data
@@ -81,11 +82,13 @@ async def sample_once():
         write_point("nodes", float(data["total_nodes"]))
     except Exception as e:
         log.warning("nodes sample failed: %s", e)
-    try:
-        data = await fetch_json("https://api.coingecko.com/api/v3/coins/bitcoin")
-        write_point("supply", data["market_data"]["circulating_supply"])
-    except Exception as e:
-        log.warning("supply sample failed: %s", e)
+    # Supply is calculated from height; no external call
+    if height is not None:
+        try:
+            sats = issued_sats(int(height))
+            write_point("supply", sats / 100_000_000)
+        except Exception as e:
+            log.warning("supply sample failed: %s", e)
     try:
         prune_old(90)
     except Exception as e:
@@ -181,16 +184,26 @@ async def get_nodes():
 
 @app.get("/api/supply")
 async def get_supply():
-    cached = cache_get("supply")
-    if cached:
-        return cached
-    data = await fetch_json("https://api.coingecko.com/api/v3/coins/bitcoin")
-    circulating = data["market_data"]["circulating_supply"]
+    height_cached = cache_get("blockheight")
+    if not height_cached:
+        # fall back to the same path /api/blockheight uses
+        data = await fetch_json("https://mempool.space/api/blocks/tip/height")
+        height = data if isinstance(data, int) else data
+        height_cached = {"blockHeight": height, "updated": int(time.time())}
+        cache_set("blockheight", height_cached, 15)
+    height = height_cached["blockHeight"]
+    sats = issued_sats(int(height))
     result = {
-        "circulatingSupply": circulating,
-        "percentMined": round((circulating / 21_000_000) * 100, 2)
+        "circulatingSupply": sats / 100_000_000,
+        "percentMined": round((sats / 100_000_000 / 21_000_000) * 100, 2),
+        "issuedSats": sats,
+        "height": height,
+        "basis": "protocol_schedule",
+        "updated": height_cached.get("updated", int(time.time()))
     }
-    cache_set("supply", result, 600)
+    if height_cached.get("stale"):
+        result["stale"] = True
+    cache_set("supply", result, 15)
     return result
 
 @app.get("/api/{metric}/history")
