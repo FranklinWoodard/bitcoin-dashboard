@@ -26,10 +26,10 @@ cd backend
 python3 -m venv venv
 source venv/bin/activate  # or venv\Scripts\activate on Windows
 pip install -r requirements.txt
-uvicorn main:app --reload
+uvicorn main:app --port 8001 --reload
 ```
 
-Backend runs at `http://127.0.0.1:8000`
+Backend runs at `http://127.0.0.1:8001` (8000 is left free for other local tools).
 
 **Frontend:**
 ```bash
@@ -40,12 +40,13 @@ npm run dev
 
 Frontend runs at `http://localhost:5173`
 
-The frontend talks only to the backend. Point it somewhere other than `http://127.0.0.1:8000` with `VITE_API_URL` (e.g. in `frontend/.env.local`).
+The frontend talks only to the backend. It expects the backend at `http://127.0.0.1:8001`; point it elsewhere with `VITE_API_URL` (e.g. in `frontend/.env.local`). The dev server always uses port 5173 and stops with an error if that port is taken, because the backend only accepts requests from that address.
 
 **Configuration:** the backend reads these environment variables (names in `.env.example`; never commit real values):
 
 | Variable | Needed for | Notes |
 |---|---|---|
+| `ALLOWED_ORIGINS` | Deployment | Comma-separated extra browser origins allowed to call the API, e.g. `https://franklinwoodard.com`. Local dev (`localhost:5173`, `127.0.0.1:5173`) is always allowed. |
 | `ADMIN_KEY` | Article admin endpoints | Any long random string. If unset, all admin endpoints refuse requests. |
 | `LLM_API_KEY` | Article generation | Key for an OpenAI-compatible chat API. |
 | `LLM_BASE_URL` | Article generation | Defaults to `https://api.openai.com/v1`. |
@@ -55,7 +56,7 @@ The backend doesn't read `.env` files itself. Copy `.env.example` to `.env`, fil
 ```bash
 cp .env.example .env            # then edit .env
 set -a; source .env; set +a     # from the repo root
-cd backend && uvicorn main:app --reload
+cd backend && uvicorn main:app --port 8001 --reload
 ```
 
 **Tests:**
@@ -71,7 +72,7 @@ No network access is needed: data sources, DNS and the LLM are faked.
 Articles are drafted by an LLM, checked automatically (format, length, hype words, live-figure markers, sources that actually resolve), reviewed by a second "critic" LLM call, and published **only** when you approve them. Published articles show "Drafted with AI, fact-checked and approved by Franklin Woodard."
 
 ```bash
-KEY="$ADMIN_KEY"; API=http://127.0.0.1:8000
+KEY="$ADMIN_KEY"; API=http://127.0.0.1:8001
 
 # 1. Generate a draft (prints draft_id, the article, eval_errors and critic notes)
 curl -s -X POST $API/api/articles/generate -H "X-Admin-Key: $KEY" \
