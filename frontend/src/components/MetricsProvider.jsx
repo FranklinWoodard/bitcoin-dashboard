@@ -2,6 +2,9 @@ import { useEffect, useRef, useState } from "react"
 import { getJSON } from "../lib/api"
 import { METRICS, MetricsContext } from "../lib/metrics"
 
+// Metrics derived from the block height; refetched on every new block.
+const PER_BLOCK = ["supply", "adjustment"]
+
 const initial = Object.fromEntries(
   Object.keys(METRICS).map(k => [k, { data: null, updatedAt: null, stale: false, error: null }])
 )
@@ -44,6 +47,9 @@ export default function MetricsProvider({ children }) {
             setBlockSeq(n => n + 1)
             clearTimeout(pulseTimer)
             pulseTimer = setTimeout(() => setNewBlock(false), 2000)
+            // Figures that change with every block are refreshed now instead of
+            // waiting for their own (slower) poll.
+            PER_BLOCK.forEach(load)
           }
           lastHeight.current = h
         }
