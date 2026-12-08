@@ -1,5 +1,4 @@
 """DATA_DIR redirects both SQLite and article files."""
-import os
 from pathlib import Path
 import pytest
 from paths import data_dir
@@ -9,10 +8,6 @@ import articles
 @pytest.fixture
 def tmp_data(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    # re-import so modules pick up the new path
-    import importlib
-    importlib.reload(storage)
-    importlib.reload(articles)
     return tmp_path
 
 def test_data_dir_creates_and_redirects(tmp_data):

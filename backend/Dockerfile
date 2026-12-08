@@ -9,8 +9,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .
 
-USER appuser
-
 EXPOSE 8080
 
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8080"]
+# Start as root so we can chown the mounted volume, then drop to appuser.
+CMD ["sh", "-c", "mkdir -p /data && chown -R appuser:appuser /data && exec su appuser -s /bin/sh -c 'uvicorn main:app --host 0.0.0.0 --port 8080'"]

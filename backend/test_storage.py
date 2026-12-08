@@ -5,7 +5,7 @@ from storage import write_point, get_history
 
 @pytest.fixture(autouse=True)
 def temp_db(tmp_path, monkeypatch):
-    monkeypatch.setattr(storage, "DB_PATH", tmp_path / "test.db")
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
 
 def test_empty_then_roundtrip():
     assert get_history("hashrate", 30) == []
@@ -18,7 +18,6 @@ def test_empty_then_roundtrip():
 
 def test_bucket_average():
     now = int(time.time())
-    # two points that fall in the same 4h-ish bucket for days=1
     write_point("hashrate", 100.0, now - 10)
     write_point("hashrate", 200.0, now - 5)
     hist = get_history("hashrate", 1)
