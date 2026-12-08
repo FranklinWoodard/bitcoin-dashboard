@@ -2,6 +2,7 @@ import asyncio
 import ipaddress
 import copy
 import json
+import logging
 import os
 import re
 import socket
@@ -14,6 +15,8 @@ from urllib.parse import urlsplit, urljoin
 import httpx
 from pydantic import BaseModel, HttpUrl, ValidationError, field_validator
 from paths import data_dir
+
+log = logging.getLogger("bitcoin-dashboard")
 
 def _articles_path() -> Path:
     return data_dir() / "articles.json"
@@ -115,6 +118,11 @@ async def _resolve(host: str, port: int) -> list[str]:
     return [info[4][0] for info in infos]
 
 async def is_public_https(url: str) -> bool:
+    """True only for https URLs whose host resolves exclusively to public IPs.
+
+    Guards check_sources against server-side requests to private, loopback or
+    link-local addresses (e.g. cloud metadata at 169.254.169.254).
+    """
     p = urlsplit(url)
     if p.scheme != "https" or not p.hostname:
         return False
@@ -152,6 +160,9 @@ def eval_article(article: dict) -> list[str]:
 MAX_REDIRECTS = 3
 
 async def _final_status(client, method: str, url: str) -> tuple[int, str, str | None]:
+    """Request url, following up to MAX_REDIRECTS redirects by hand so every hop is
+    re-checked with is_public_https. GET is streamed: only the status is read.
+    Returns (status, final_url, error_or_None)."""
     status = 0
     for _ in range(MAX_REDIRECTS + 1):
         if method == "HEAD":
@@ -177,6 +188,7 @@ async def check_sources(article: dict) -> list[str]:
                 continue
             try:
                 status, final, err = await _final_status(client, "HEAD", url)
+                # Many sites reject HEAD (403/405) but serve GET fine.
                 if err is None and status >= 400:
                     status, final, err = await _final_status(client, "GET", url)
                 if err:
@@ -188,9 +200,17 @@ async def check_sources(article: dict) -> list[str]:
     return errors
 
 MAX_REVISIONS = 1
+# Anthropic's OpenAI-compatible endpoint rejects response_format json_object and,
+# on newer models, any temperature below 1. For it we omit both and parse JSON from text.
 NO_JSON_MODE_HOSTS = {"api.anthropic.com"}
 
 def llm_config(role: str = "drafter") -> dict:
+    """Provider settings for a role.
+
+    drafter: LLM_API_KEY / LLM_BASE_URL / LLM_MODEL.
+    critic:  CRITIC_API_KEY / CRITIC_BASE_URL / CRITIC_MODEL when CRITIC_API_KEY is set
+             (all three required), otherwise the drafter's settings.
+    """
     prefix = "CRITIC" if role == "critic" and os.environ.get("CRITIC_API_KEY") else "LLM"
     api_key = os.environ.get(f"{prefix}_API_KEY")
     base_url = os.environ.get(f"{prefix}_BASE_URL", "" if prefix == "CRITIC" else "https://api.openai.com/v1")
@@ -201,12 +221,14 @@ def llm_config(role: str = "drafter") -> dict:
         raise RuntimeError("CRITIC_API_KEY is set, so CRITIC_BASE_URL and CRITIC_MODEL are required")
     base_url = base_url.rstrip("/")
     json_mode = urlsplit(base_url).hostname not in NO_JSON_MODE_HOSTS
+    # Explicit override, e.g. when a provider is reached through a gateway with another host.
     override = os.environ.get(f"{prefix}_JSON_MODE", "").strip().lower()
     if override in ("true", "false"):
         json_mode = override == "true"
     return {"api_key": api_key, "base_url": base_url, "model": model, "json_mode": json_mode}
 
 def parse_json(content: str) -> dict:
+    """Parse a model's JSON reply, tolerating ```json fences or text around the object."""
     text = content.strip()
     if text.startswith("```"):
         text = re.sub(r"^```[a-zA-Z]*\s*|\s*```$", "", text)
@@ -221,6 +243,8 @@ def parse_json(content: str) -> dict:
 DEFAULT_LLM_TIMEOUT = 90.0
 
 def llm_timeout() -> float:
+    """Seconds allowed for one LLM call (LLM_TIMEOUT, default 90). Slow or "reasoning"
+    models writing a full article can need longer."""
     try:
         value = float(os.environ.get("LLM_TIMEOUT", DEFAULT_LLM_TIMEOUT))
     except ValueError:
@@ -228,6 +252,7 @@ def llm_timeout() -> float:
     return value if value > 0 else DEFAULT_LLM_TIMEOUT
 
 def describe_error(e: Exception) -> str:
+    """Error text that is never blank: some exceptions (e.g. httpx timeouts) have no message."""
     text = str(e).strip()
     return f"{type(e).__name__}: {text}" if text else type(e).__name__
 
@@ -273,6 +298,7 @@ Topic:
     return parse_json(content)
 
 async def revise_structured(prompt: str, article: dict, errors: list[str], critic: dict) -> dict:
+    """The drafter rewrites its draft once, given the checks' and the critic's findings."""
     request = f"""
 You wrote the draft below. Automatic checks and a separate reviewer found problems.
 Fix every problem and keep what already works. Replace any source that failed to resolve
@@ -331,6 +357,7 @@ def _model_name(role: str) -> str:
         return "unconfigured"
 
 async def _review(prompt: str, raw: dict, previous_problems: list[str] | None = None) -> tuple[list[str], dict]:
+    """Automatic checks, then the critic model (told the earlier problems on a revision)."""
     if "slug" in raw:
         raw["slug"] = slugify(raw["slug"])
     errors = eval_article(raw)
@@ -352,9 +379,12 @@ def _critic_turn(model: str, errors: list[str], critic: dict) -> dict:
     }
 
 def _needs_revision(errors: list[str], critic: dict) -> bool:
+    # A critic that errored out has nothing to act on; failed checks still do.
     return bool(errors) or (critic.get("pass") is not True and not critic.get("error"))
 
 def _rank(errors: list[str], critic: dict) -> tuple:
+    """Higher is better: valid schema, then no check failures, then a critic pass,
+    then fewer failures, then a higher critic score."""
     return (
         not any(e.startswith("schema") for e in errors),
         not errors,
@@ -363,8 +393,13 @@ def _rank(errors: list[str], critic: dict) -> tuple:
         critic.get("score") or 0,
     )
 
-async def generate_draft(prompt: str) -> dict:
-    """Synchronous generation (used by tests and the background job)."""
+async def generate_draft(prompt: str, draft_id: str | None = None) -> dict:
+    """Draft → checks + critic → (at most MAX_REVISIONS) revise → checks + critic.
+
+    The drafter and critic can be different providers (see llm_config). Every turn is
+    recorded in `thread` so a reviewer can see the exchange, not just the final result.
+    If draft_id is given, the result is written under that id (background path).
+    """
     expire_old_drafts()
     drafter, critic_model = _model_name("drafter"), _model_name("critic")
     raw = await generate_structured(prompt)
@@ -384,6 +419,7 @@ async def generate_draft(prompt: str) -> dict:
         thread.append({"role": "drafter", "model": drafter, "action": "revise", "article": copy.deepcopy(revised)})
         new_errors, new_critic = await _review(prompt, revised, critic.get("problems") or None)
         thread.append(_critic_turn(critic_model, new_errors, new_critic))
+        # Keep whichever version is better; a worse revision never replaces a better draft.
         if _rank(new_errors, new_critic) >= _rank(errors, critic):
             raw, errors, critic = revised, new_errors, new_critic
             thread.append({"role": "decision", "kept": "revision"})
@@ -391,7 +427,7 @@ async def generate_draft(prompt: str) -> dict:
             thread.append({"role": "decision", "kept": "draft",
                            "reason": "the revision scored worse on checks or review"})
 
-    draft_id = str(uuid.uuid4())[:8]
+    draft_id = draft_id or str(uuid.uuid4())[:8]
     pending = load_pending()
     pending[draft_id] = {
         "article": raw,
@@ -401,7 +437,8 @@ async def generate_draft(prompt: str) -> dict:
         "revisions": revisions,
         "prompt": prompt,
         "status": "ready",
-        "created": int(time.time()),
+        "created": pending.get(draft_id, {}).get("created", int(time.time())),
+        "started": pending.get(draft_id, {}).get("started"),
         "finished": int(time.time())
     }
     save_pending(pending)
@@ -430,26 +467,11 @@ def start_generation(prompt: str) -> str:
     return draft_id
 
 async def run_generation_background(draft_id: str, prompt: str):
-    """Background task: run generate_draft logic and update the pending record."""
+    """Background task: run generate_draft and write the result under the given id."""
     try:
-        result = await generate_draft(prompt)
-        # generate_draft created its own id; move the result onto our draft_id
-        pending = load_pending()
-        pending.pop(result["draft_id"], None)
-        pending[draft_id] = {
-            "article": result["article"],
-            "eval_errors": result["eval_errors"],
-            "critic": result["critic"],
-            "thread": result["thread"],
-            "revisions": result["revisions"],
-            "prompt": prompt,
-            "status": "ready",
-            "started": pending.get(draft_id, {}).get("started"),
-            "finished": int(time.time()),
-            "created": pending.get(draft_id, {}).get("created", int(time.time()))
-        }
-        save_pending(pending)
+        await generate_draft(prompt, draft_id=draft_id)
     except Exception as e:
+        log.exception("generation %s failed", draft_id)
         pending = load_pending()
         if draft_id in pending:
             pending[draft_id]["status"] = "failed"
