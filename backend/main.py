@@ -1,4 +1,4 @@
-from fastapi import FastAPI, HTTPException, Header, Body, Query
+from fastapi import FastAPI, HTTPException, Header, Body, Query, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
 import httpx
@@ -12,7 +12,8 @@ from storage import write_point, get_history, prune_old
 from blocks import build_recent_blocks, cache_is_fresh, issued_sats
 from articles import (
     load_articles, generate_draft, approve_draft, DraftNotFound,
-    list_pending, reject_draft, describe_error
+    list_pending, reject_draft, describe_error,
+    start_generation, run_generation_background, mark_leftover_running_failed
 )
 
 logging.basicConfig(level=logging.INFO)
@@ -113,14 +114,13 @@ async def sample_loop():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    mark_leftover_running_failed()
     task = asyncio.create_task(sample_loop())
     yield
     task.cancel()
 
 app = FastAPI(title="Bitcoin Network Dashboard API", lifespan=lifespan)
 
-# Browser origins allowed to call the API. Local dev by default; add the production
-# site at deploy time, e.g. ALLOWED_ORIGINS="https://franklinwoodard.com".
 DEFAULT_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"]
 ALLOWED_ORIGINS = DEFAULT_ORIGINS + [
     o.strip() for o in os.environ.get("ALLOWED_ORIGINS", "").split(",") if o.strip()
@@ -258,8 +258,6 @@ async def list_articles():
         for a in all_articles()
     ]
 
-# Must be registered before /api/articles/{slug}: FastAPI matches routes in order,
-# so otherwise "pending" is treated as an article slug and returns 404.
 @app.get("/api/articles/pending")
 async def get_pending(x_admin_key: str | None = Header(default=None)):
     if not ADMIN_KEY or not x_admin_key or not secrets.compare_digest(x_admin_key, ADMIN_KEY):
@@ -275,6 +273,7 @@ async def get_article(slug: str):
 
 @app.post("/api/articles/generate")
 async def generate_article(
+    background_tasks: BackgroundTasks,
     x_admin_key: str | None = Header(default=None),
     body: dict = Body(default={})
 ):
@@ -283,11 +282,9 @@ async def generate_article(
     prompt = body.get("prompt", "").strip()
     if not prompt:
         raise HTTPException(status_code=400, detail="prompt required")
-    try:
-        return await generate_draft(prompt)
-    except Exception as e:
-        log.exception("generation failed")
-        raise HTTPException(status_code=502, detail=describe_error(e))
+    draft_id = start_generation(prompt)
+    background_tasks.add_task(run_generation_background, draft_id, prompt)
+    return {"draft_id": draft_id, "status": "running"}
 
 @app.post("/api/articles/approve")
 async def approve_article(
@@ -322,5 +319,5 @@ async def reject_article(
     if not draft_id:
         raise HTTPException(status_code=400, detail="draft_id required")
     if not reject_draft(draft_id):
-        raise HTTPException(status_code=404, detail="draft not found")
+        raise HTTPException(status_code=404, detail="draft not found or still running")
     return {"status": "rejected", "draft_id": draft_id}
