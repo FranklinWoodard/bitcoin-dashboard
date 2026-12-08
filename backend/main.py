@@ -12,7 +12,7 @@ from storage import write_point, get_history, prune_old
 from blocks import build_recent_blocks, cache_is_fresh, issued_sats
 from articles import (
     load_articles, generate_draft, approve_draft, DraftNotFound,
-    list_pending, reject_draft
+    list_pending, reject_draft, describe_error
 )
 
 logging.basicConfig(level=logging.INFO)
@@ -287,7 +287,7 @@ async def generate_article(
         return await generate_draft(prompt)
     except Exception as e:
         log.exception("generation failed")
-        raise HTTPException(status_code=502, detail=str(e))
+        raise HTTPException(status_code=502, detail=describe_error(e))
 
 @app.post("/api/articles/approve")
 async def approve_article(
