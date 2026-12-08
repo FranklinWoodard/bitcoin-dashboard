@@ -1,0 +1,18 @@
+# Cloudflare Pages response headers (production only; ignored by `npm run dev`).
+# Docs: https://developers.cloudflare.com/pages/configuration/headers/
+#
+# The Content-Security-Policy starts as Report-Only: violations appear in the
+# browser console but nothing is blocked. Once the smoke test shows a clean
+# console, rename the header to Content-Security-Policy (docs/deploy.md, step 7).
+#
+# Vite fingerprints the file names under /assets/, so they can be cached for a year.
+
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  X-Frame-Options: DENY
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()
+  Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://api.franklinwoodard.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'
+
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
