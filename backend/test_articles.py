@@ -305,7 +305,8 @@ def test_non_public_source_rejected_without_request(monkeypatch, all_public):
 
 # ---------- providers / cross-model critic ----------
 
-LLM_VARS = ("LLM_API_KEY", "LLM_BASE_URL", "LLM_MODEL", "CRITIC_API_KEY", "CRITIC_BASE_URL", "CRITIC_MODEL")
+LLM_VARS = ("LLM_API_KEY", "LLM_BASE_URL", "LLM_MODEL", "CRITIC_API_KEY", "CRITIC_BASE_URL", "CRITIC_MODEL",
+            "LLM_JSON_MODE", "CRITIC_JSON_MODE")
 
 
 @pytest.fixture
@@ -392,7 +393,7 @@ def test_parse_json_tolerates_wrapping(content):
 @pytest.fixture
 def scripted(env, no_source_check):
     """Script the drafter, the reviser and the critic; record what they were given."""
-    calls = {"revise": [], "critic": 0}
+    calls = {"revise": [], "critic": 0, "critic_previous": []}
 
     def setup(critic_results, revised=None, revise_error=None):
         async def draft(prompt):
@@ -404,9 +405,10 @@ def scripted(env, no_source_check):
                 raise revise_error
             return revised or valid_article(title="Revised draft")
 
-        async def critic(prompt, article):
+        async def critic(prompt, article, previous_problems=None):
             result = critic_results[min(calls["critic"], len(critic_results) - 1)]
             calls["critic"] += 1
+            calls["critic_previous"].append(previous_problems)
             return result
 
         env.setattr(articles, "generate_structured", draft)
@@ -436,7 +438,8 @@ def test_failed_critic_triggers_one_revision(scripted):
     assert calls["revise"][0]["critic"]["problems"] == FAIL["problems"]
     assert d["article"]["title"] == "Revised draft"
     assert [(t["role"], t.get("action")) for t in d["thread"]] == [
-        ("drafter", "draft"), ("critic", None), ("drafter", "revise"), ("critic", None)]
+        ("drafter", "draft"), ("critic", None), ("drafter", "revise"), ("critic", None), ("decision", None)]
+    assert d["thread"][-1]["kept"] == "revision"
     assert d["thread"][0]["model"] == "grok-test"
     assert d["ready_for_approval"] is True
     stored = load_pending()[d["draft_id"]]
@@ -473,3 +476,55 @@ def test_failed_revision_keeps_first_draft(scripted):
     d = run(articles.generate_draft("difficulty"))
     assert d["article"]["title"] == "First draft"
     assert d["thread"][-1] == {"role": "drafter", "model": "grok-test", "action": "revise", "error": "bad json"}
+
+
+def test_thread_keeps_each_version_of_the_article(scripted):
+    scripted([FAIL, PASS])
+    d = run(articles.generate_draft("difficulty"))
+    drafts = [t["article"]["title"] for t in d["thread"] if t["role"] == "drafter"]
+    assert drafts == ["First draft", "Revised draft"]
+
+
+def test_worse_revision_does_not_replace_draft(scripted, env):
+    # First draft passes the checks but not the critic; the revision breaks the schema.
+    scripted([FAIL, PASS], revised=valid_article(title="Broken revision", category="opinion"))
+    d = run(articles.generate_draft("difficulty"))
+    assert d["article"]["title"] == "First draft"
+    assert d["eval_errors"] == [] and d["critic"] == FAIL
+    assert d["thread"][-1] == {"role": "decision", "kept": "draft",
+                               "reason": "the revision scored worse on checks or review"}
+    assert load_pending()[d["draft_id"]]["article"]["title"] == "First draft"
+
+
+def test_second_critic_is_told_previous_problems(scripted):
+    resolved = {**PASS, "resolved": FAIL["problems"], "unresolved": []}
+    calls = scripted([FAIL, resolved])
+    d = run(articles.generate_draft("difficulty"))
+    assert calls["critic_previous"] == [None, FAIL["problems"]]
+    final_review = [t for t in d["thread"] if t["role"] == "critic"][-1]
+    assert final_review["resolved"] == FAIL["problems"] and final_review["unresolved"] == []
+
+
+def test_critic_rubric_asks_about_previous_problems(env, monkeypatch):
+    seen = []
+
+    async def fake_call(messages, temperature=0.3, role="drafter"):
+        seen.append(messages[0]["content"])
+        return '{"score": 5, "problems": [], "pass": true, "resolved": ["x"], "unresolved": []}'
+    monkeypatch.setattr(articles, "call_llm", fake_call)
+    r = run(articles.critic_pass("t", valid_article(), ["claims a figure without a source"]))
+    assert "claims a figure without a source" in seen[0] and '"resolved"' in seen[0]
+    assert r["resolved"] == ["x"]
+    run(articles.critic_pass("t", valid_article()))
+    assert "previous review" not in seen[1]
+
+
+def test_json_mode_override(env):
+    env.setenv("CRITIC_API_KEY", "k")
+    env.setenv("CRITIC_BASE_URL", "https://gateway.example.com/v1")
+    env.setenv("CRITIC_MODEL", "claude-test")
+    assert articles.llm_config("critic")["json_mode"] is True
+    env.setenv("CRITIC_JSON_MODE", "false")
+    assert articles.llm_config("critic")["json_mode"] is False
+    env.setenv("LLM_JSON_MODE", "false")
+    assert articles.llm_config("drafter")["json_mode"] is False

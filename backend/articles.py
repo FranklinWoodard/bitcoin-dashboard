@@ -1,5 +1,6 @@
 import asyncio
 import ipaddress
+import copy
 import json
 import os
 import re
@@ -198,8 +199,12 @@ def llm_config(role: str = "drafter") -> dict:
     if not base_url or not model:
         raise RuntimeError("CRITIC_API_KEY is set, so CRITIC_BASE_URL and CRITIC_MODEL are required")
     base_url = base_url.rstrip("/")
-    plain = urlsplit(base_url).hostname in NO_JSON_MODE_HOSTS
-    return {"api_key": api_key, "base_url": base_url, "model": model, "json_mode": not plain}
+    json_mode = urlsplit(base_url).hostname not in NO_JSON_MODE_HOSTS
+    # Explicit override, e.g. when a provider is reached through a gateway with another host.
+    override = os.environ.get(f"{prefix}_JSON_MODE", "").strip().lower()
+    if override in ("true", "false"):
+        json_mode = override == "true"
+    return {"api_key": api_key, "base_url": base_url, "model": model, "json_mode": json_mode}
 
 def parse_json(content: str) -> dict:
     """Parse a model's JSON reply, tolerating ```json fences or text around the object."""
@@ -265,13 +270,22 @@ Draft: {json.dumps(article)}
     content = await call_llm([{"role": "user", "content": request}])
     return parse_json(content)
 
-async def critic_pass(prompt: str, article: dict) -> dict:
+async def critic_pass(prompt: str, article: dict, previous_problems: list[str] | None = None) -> dict:
+    follow_up = ""
+    keys = '"score": int, "problems": [string], "pass": bool'
+    if previous_problems:
+        follow_up = f"""
+This is a revised draft. A previous review raised these problems:
+{json.dumps(previous_problems)}
+For each one, decide whether the revision actually resolves it (not just rewords it).
+"""
+        keys += ', "resolved": [string], "unresolved": [string]'
     rubric = f"""
 You are a strict critic for an educational Bitcoin site aimed at skeptics.
 Score 1-5 on accuracy, sourcing, understatement, usefulness to a skeptic.
-Return ONLY JSON: {{"score": int, "problems": [string], "pass": bool}}
+Return ONLY JSON: {{{keys}}}
 pass true only if score >= 4 and problems empty or trivial.
-
+{follow_up}
 Prompt: {prompt}
 Draft: {json.dumps(article)}
 """
@@ -298,14 +312,14 @@ def _model_name(role: str) -> str:
     except RuntimeError:
         return "unconfigured"
 
-async def _review(prompt: str, raw: dict) -> tuple[list[str], dict]:
-    """Automatic checks, then the critic model."""
+async def _review(prompt: str, raw: dict, previous_problems: list[str] | None = None) -> tuple[list[str], dict]:
+    """Automatic checks, then the critic model (told the earlier problems on a revision)."""
     if "slug" in raw:
         raw["slug"] = slugify(raw["slug"])
     errors = eval_article(raw)
     if not any(e.startswith("schema") for e in errors):
         errors.extend(await check_sources(raw))
-    critic = await critic_pass(prompt, raw)
+    critic = await critic_pass(prompt, raw, previous_problems)
     return errors, critic
 
 def _critic_turn(model: str, errors: list[str], critic: dict) -> dict:
@@ -316,11 +330,24 @@ def _critic_turn(model: str, errors: list[str], critic: dict) -> dict:
         "pass": critic.get("pass") is True,
         "problems": critic.get("problems", []),
         "eval_errors": errors,
+        **({"resolved": critic.get("resolved", []), "unresolved": critic.get("unresolved", [])}
+           if "resolved" in critic or "unresolved" in critic else {}),
     }
 
 def _needs_revision(errors: list[str], critic: dict) -> bool:
     # A critic that errored out has nothing to act on; failed checks still do.
     return bool(errors) or (critic.get("pass") is not True and not critic.get("error"))
+
+def _rank(errors: list[str], critic: dict) -> tuple:
+    """Higher is better: valid schema, then no check failures, then a critic pass,
+    then fewer failures, then a higher critic score."""
+    return (
+        not any(e.startswith("schema") for e in errors),
+        not errors,
+        critic.get("pass") is True,
+        -len(errors),
+        critic.get("score") or 0,
+    )
 
 async def generate_draft(prompt: str) -> dict:
     """Draft → checks + critic → (at most MAX_REVISIONS) revise → checks + critic.
@@ -333,7 +360,7 @@ async def generate_draft(prompt: str) -> dict:
     raw = await generate_structured(prompt)
     errors, critic = await _review(prompt, raw)
     thread = [
-        {"role": "drafter", "model": drafter, "action": "draft"},
+        {"role": "drafter", "model": drafter, "action": "draft", "article": copy.deepcopy(raw)},
         _critic_turn(critic_model, errors, critic),
     ]
     revisions = 0
@@ -344,10 +371,16 @@ async def generate_draft(prompt: str) -> dict:
         except Exception as e:
             thread.append({"role": "drafter", "model": drafter, "action": "revise", "error": str(e)})
             break
-        raw = revised
-        errors, critic = await _review(prompt, raw)
-        thread.append({"role": "drafter", "model": drafter, "action": "revise"})
-        thread.append(_critic_turn(critic_model, errors, critic))
+        thread.append({"role": "drafter", "model": drafter, "action": "revise", "article": copy.deepcopy(revised)})
+        new_errors, new_critic = await _review(prompt, revised, critic.get("problems") or None)
+        thread.append(_critic_turn(critic_model, new_errors, new_critic))
+        # Keep whichever version is better; a worse revision never replaces a better draft.
+        if _rank(new_errors, new_critic) >= _rank(errors, critic):
+            raw, errors, critic = revised, new_errors, new_critic
+            thread.append({"role": "decision", "kept": "revision"})
+        else:
+            thread.append({"role": "decision", "kept": "draft",
+                           "reason": "the revision scored worse on checks or review"})
 
     draft_id = str(uuid.uuid4())[:8]
     pending = load_pending()
