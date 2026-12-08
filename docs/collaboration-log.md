@@ -156,3 +156,4 @@ A planned educational tab (not yet designed or built). Scope starts small and ex
 - **2026-12-07** Agreed next steps: 1. Deployment, 2. First real articles + About page, 3. 30-day backfill.
 - **2026-12-07** Technicals / Eras tab plan recorded in Backlog details (early-days issuance schedule first; interactive explainer; articles feed copy). No code until brainstorm → canvas.
 - **2026-12-08** Repo stays public. History rewritten to remove an early private version of this log (contained personal notes); this file was restored on the new history.
+- **2026-12-08** **Site live** at https://franklinwoodard.com (Cloudflare Pages) with the API at https://api.franklinwoodard.com (Fly.io, `dfw`, one machine + volume). Smoke test and persistence check passed. Next: first real articles + About page.

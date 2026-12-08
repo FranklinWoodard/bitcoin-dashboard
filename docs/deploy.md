@@ -9,7 +9,7 @@ api.franklinwoodard.com   → Fly.io             (backend/, one FastAPI machine 
 DNS                       → Cloudflare
 ```
 
-**Status:** frontend and backend sections are ready once the #29 backend PR merges.
+**Status:** live since 2026-12-08. Site: Cloudflare Pages project `bitcoin-dashboard` (`bitcoin-dashboard-aya.pages.dev`). API: Fly app `bitcoin-dashboard-tidy-fire-1872`, region `dfw`, shared-cpu-1x / 512 MB, one 1 GB volume. This runbook reflects what the first deploy actually needed.
 
 ---
 
@@ -34,7 +34,7 @@ DNS                       → Cloudflare
 
 ## 2. Frontend: Cloudflare Pages
 
-1. **Workers & Pages → Create → Pages → Connect to Git** → choose `FranklinWoodard/bitcoin-dashboard`.
+1. **Workers & Pages → Create.** Cloudflare's default "Create an app" flow builds a **Worker**, not Pages. Click **"Continue to Pages"** (under "Need to use the legacy Pages workflow?"), then **Connect to Git** → `FranklinWoodard/bitcoin-dashboard`. The repo is set up for Pages (`_headers`, SPA fallback); the Worker flow would need extra config.
 2. Build settings:
 
    | Setting | Value |
@@ -51,7 +51,16 @@ DNS                       → Cloudflare
 
 4. **Save and deploy.** The site appears at `https://<project>.pages.dev`. It shows "Unavailable" cards until the API is live (section 3); that's expected.
 5. **Custom domains → Set up a domain:** add `franklinwoodard.com`, then `www.franklinwoodard.com`. Cloudflare creates the DNS records.
-6. **www → apex redirect:** Rules → Redirect Rules → Create: *hostname equals* `www.franklinwoodard.com` → dynamic redirect to `concat("https://franklinwoodard.com", http.request.uri.path)`, status 301, preserve query string.
+6. **www → apex redirect:** open the **domain** (not Workers & Pages) → **Rules → Overview → Create rule → Redirect Rule** (or the "Redirect from WWW to root" template):
+
+   | Field | Value |
+   |---|---|
+   | If incoming requests match | Custom filter: `Hostname` equals `www.franklinwoodard.com` |
+   | Type | Dynamic |
+   | Expression | `concat("https://franklinwoodard.com", http.request.uri.path)` |
+   | Status / query string | 301 / preserve |
+
+   The `www` record must stay **proxied** (Pages sets it that way) for the rule to apply. Check: `curl -sI https://www.franklinwoodard.com/articles` → `301`, `location: https://franklinwoodard.com/articles`.
 
 **Notes**
 - **SPA routing:** the build has no top-level `404.html`, so Pages serves `index.html` for unknown paths, and `/articles/<slug>` loads directly. Don't add a `404.html` to `frontend/public/`.
@@ -64,24 +73,29 @@ From `backend/`:
 
 ```bash
 fly launch --no-deploy            # uses the repo's fly.toml; the app name may be taken, so accept or change what fly proposes
-fly volumes create data --size 1  # 1 GB, same region as the app
+fly volumes create data --size 1 --region dfw  # same region as the app; answer yes to the single-volume warning
 fly secrets set \
   ADMIN_KEY='<new production key>' \
   LLM_API_KEY='...' LLM_BASE_URL='...' LLM_MODEL='...' \
-  ALLOWED_ORIGINS='https://franklinwoodard.com,https://www.franklinwoodard.com'
+  ALLOWED_ORIGINS='https://franklinwoodard.com,https://www.franklinwoodard.com,https://bitcoin-dashboard-aya.pages.dev' \
+  LLM_TIMEOUT='240'
 # optional cross-model critic:
 # fly secrets set CRITIC_API_KEY='...' CRITIC_BASE_URL='...' CRITIC_MODEL='...'
 fly deploy
 fly status                        # exactly one machine, started
 ```
 
-`DATA_DIR=/data` is set in `fly.toml` `[env]` (not a secret). Region is `den`. `fly.toml` keeps **one machine, always running** (`min_machines_running = 1`, `auto_stop_machines = "off"`, no autoscaling). The in-memory cache, SQLite history, article files and the 10-minute history sampler all assume a single, always-on process.
+`DATA_DIR=/data` is set in `fly.toml` `[env]` (not a secret). Region is `dfw` (Fly retired `den`). Memory is set in `fly.toml` (`[[vm]] memory = '512mb'`): set it **before** the first deploy, because `fly scale memory` only works once a machine exists. Run `fly` commands from `backend/` (where `fly.toml` lives) or pass `-a <app>`. `fly.toml` keeps **one machine, always running** (`min_machines_running = 1`, `auto_stop_machines = "off"`, no autoscaling). The in-memory cache, SQLite history, article files and the 10-minute history sampler all assume a single, always-on process.
 
 ## 4. API domain
 
 1. `fly certs add api.franklinwoodard.com`, which prints the DNS records Fly wants.
 2. Cloudflare → DNS → add those records for `api`, **proxy off** (grey cloud), so Fly can issue its certificate.
-3. `fly certs show api.franklinwoodard.com` until it reports the certificate as issued.
+3. `fly certs check api.franklinwoodard.com` until it reports **Issued**.
+
+   **If it says "DNS records do not match":** run `dig api.franklinwoodard.com +short`. Cloudflare addresses (`104.x`, `172.x`) mean the record is proxied; switch it to **DNS only**. To read the record straight from Cloudflare, bypassing caches: `dig @<one of your Cloudflare nameservers> api.franklinwoodard.com +short` (should show a Fly IP).
+
+   **If `curl` says "Could not resolve host"** right after a DNS change, your Mac is caching the old answer: `sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder`, or test while skipping DNS: `curl -sS --resolve api.franklinwoodard.com:443:<fly ip> https://api.franklinwoodard.com/health`.
 4. Later, optionally turn the proxy on (orange cloud) and add rate limiting (step 8). Keep SSL/TLS on Full (strict).
 
 ## 5. Smoke test
@@ -137,5 +151,5 @@ Cloudflare → Security → WAF → Rate limiting rules: requests to `api.frankl
 ## Costs (check before deploying; prices change)
 
 - Cloudflare Pages and DNS: free plan.
-- Fly.io (Oct 2026 pricing): shared-cpu-2x/512MB about $4.39/month always on, volume $0.15/GB/month, plus snapshots. Roughly $5/month.
+- Fly.io (Oct 2026 pricing): shared-cpu-1x with 512 MB about $3.70/month always on ($2.19 base + extra RAM), 1 GB volume $0.15/month, plus snapshots. Roughly $4/month.
 - LLM usage: per provider, only when generating.
