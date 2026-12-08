@@ -219,19 +219,42 @@ def parse_json(content: str) -> dict:
             raise
         return json.loads(text[start:end + 1])
 
+DEFAULT_LLM_TIMEOUT = 90.0
+
+def llm_timeout() -> float:
+    """Seconds allowed for one LLM call (LLM_TIMEOUT, default 90). Slow or "reasoning"
+    models writing a full article can need longer."""
+    try:
+        value = float(os.environ.get("LLM_TIMEOUT", DEFAULT_LLM_TIMEOUT))
+    except ValueError:
+        return DEFAULT_LLM_TIMEOUT
+    return value if value > 0 else DEFAULT_LLM_TIMEOUT
+
+def describe_error(e: Exception) -> str:
+    """Error text that is never blank: some exceptions (e.g. httpx timeouts) have no message."""
+    text = str(e).strip()
+    return f"{type(e).__name__}: {text}" if text else type(e).__name__
+
 async def call_llm(messages: list[dict], temperature: float = 0.3, role: str = "drafter") -> str:
     cfg = llm_config(role)
+    timeout = llm_timeout()
     payload = {"model": cfg["model"], "messages": messages}
     if cfg["json_mode"]:
         payload["response_format"] = {"type": "json_object"}
         payload["temperature"] = temperature
     async with httpx.AsyncClient() as client:
-        r = await client.post(
-            f"{cfg['base_url']}/chat/completions",
-            headers={"Authorization": f"Bearer {cfg['api_key']}"},
-            json=payload,
-            timeout=90.0,
-        )
+        try:
+            r = await client.post(
+                f"{cfg['base_url']}/chat/completions",
+                headers={"Authorization": f"Bearer {cfg['api_key']}"},
+                json=payload,
+                timeout=timeout,
+            )
+        except httpx.TimeoutException:
+            raise TimeoutError(
+                f"{role} LLM call ({cfg['model']}) exceeded {timeout:.0f}s; "
+                "try a faster model or raise LLM_TIMEOUT"
+            ) from None
         r.raise_for_status()
         return r.json()["choices"][0]["message"]["content"]
 
@@ -293,7 +316,7 @@ Draft: {json.dumps(article)}
         content = await call_llm([{"role": "user", "content": rubric}], temperature=0.1, role="critic")
         return parse_json(content)
     except Exception as e:
-        return {"score": 0, "problems": [f"critic error: {e}"], "pass": False, "error": True}
+        return {"score": 0, "problems": [f"critic error: {describe_error(e)}"], "pass": False, "error": True}
 
 def _dedupe_slug(slug: str, existing: list[str]) -> str:
     if slug not in existing:
@@ -369,7 +392,7 @@ async def generate_draft(prompt: str) -> dict:
         try:
             revised = await revise_structured(prompt, raw, errors, critic)
         except Exception as e:
-            thread.append({"role": "drafter", "model": drafter, "action": "revise", "error": str(e)})
+            thread.append({"role": "drafter", "model": drafter, "action": "revise", "error": describe_error(e)})
             break
         thread.append({"role": "drafter", "model": drafter, "action": "revise", "article": copy.deepcopy(revised)})
         new_errors, new_critic = await _review(prompt, revised, critic.get("problems") or None)
