@@ -211,14 +211,21 @@ def llm_config(role: str = "drafter") -> dict:
     critic:  CRITIC_API_KEY / CRITIC_BASE_URL / CRITIC_MODEL when CRITIC_API_KEY is set
              (all three required), otherwise the drafter's settings.
     """
-    prefix = "CRITIC" if role == "critic" and os.environ.get("CRITIC_API_KEY") else "LLM"
-    api_key = os.environ.get(f"{prefix}_API_KEY")
-    base_url = os.environ.get(f"{prefix}_BASE_URL", "" if prefix == "CRITIC" else "https://api.openai.com/v1")
-    model = os.environ.get(f"{prefix}_MODEL", "" if prefix == "CRITIC" else "gpt-4o-mini")
+    def env(name: str) -> str:
+        # Blank counts as unset: `fly secrets set X=''` or `X=` in a .env must not
+        # silently replace a default with an empty string.
+        return os.environ.get(name, "").strip()
+
+    prefix = "CRITIC" if role == "critic" and env("CRITIC_API_KEY") else "LLM"
+    api_key = env(f"{prefix}_API_KEY")
+    base_url = env(f"{prefix}_BASE_URL") or ("" if prefix == "CRITIC" else "https://api.openai.com/v1")
+    model = env(f"{prefix}_MODEL") or ("" if prefix == "CRITIC" else "gpt-4o-mini")
     if not api_key:
         raise RuntimeError(f"{prefix}_API_KEY not set")
     if not base_url or not model:
         raise RuntimeError("CRITIC_API_KEY is set, so CRITIC_BASE_URL and CRITIC_MODEL are required")
+    if urlsplit(base_url).scheme not in ("http", "https") or not urlsplit(base_url).hostname:
+        raise RuntimeError(f"{prefix}_BASE_URL must be a full URL starting with https://, got {base_url!r}")
     base_url = base_url.rstrip("/")
     json_mode = urlsplit(base_url).hostname not in NO_JSON_MODE_HOSTS
     # Explicit override, e.g. when a provider is reached through a gateway with another host.

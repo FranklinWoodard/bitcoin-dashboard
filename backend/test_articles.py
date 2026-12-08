@@ -542,3 +542,30 @@ def test_background_failure_sets_error(scripted, env):
     item = load_pending()[draft_id]
     assert item["status"] == "failed"
     assert "RuntimeError" in item["error"]
+
+
+def test_blank_llm_settings_fall_back_to_defaults(env):
+    env.setenv("LLM_BASE_URL", "")
+    env.setenv("LLM_MODEL", "  ")
+    c = articles.llm_config("drafter")
+    assert (c["base_url"], c["model"]) == ("https://api.openai.com/v1", "gpt-4o-mini")
+
+
+def test_blank_critic_key_means_no_critic_provider(env):
+    env.setenv("CRITIC_API_KEY", " ")
+    assert articles.llm_config("critic")["model"] == "grok-test"
+
+
+@pytest.mark.parametrize("bad", ["api.x.ai/v1", "ftp://api.x.ai/v1", "https://"])
+def test_base_url_without_scheme_names_the_variable(env, bad):
+    env.setenv("LLM_BASE_URL", bad)
+    with pytest.raises(RuntimeError, match=r"LLM_BASE_URL must be a full URL starting with https://"):
+        articles.llm_config("drafter")
+
+
+def test_bad_critic_base_url_names_critic_variable(env):
+    env.setenv("CRITIC_API_KEY", "k")
+    env.setenv("CRITIC_MODEL", "m")
+    env.setenv("CRITIC_BASE_URL", "api.anthropic.com/v1")
+    with pytest.raises(RuntimeError, match="CRITIC_BASE_URL"):
+        articles.llm_config("critic")
