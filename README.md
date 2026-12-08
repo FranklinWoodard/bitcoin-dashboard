@@ -54,6 +54,7 @@ The frontend talks only to the backend. It expects the backend at `http://127.0.
 | `CRITIC_API_KEY` | Cross-model critic (optional) | When set, the critic uses its own provider. Unset: the drafter's settings. |
 | `CRITIC_BASE_URL` | Cross-model critic | Required with `CRITIC_API_KEY`, e.g. `https://api.anthropic.com/v1`. |
 | `CRITIC_MODEL` | Cross-model critic | Required with `CRITIC_API_KEY`. |
+| `LLM_TIMEOUT` | Optional | Seconds allowed for each LLM call (default 90). Raise it for slow or "reasoning" models. |
 | `LLM_JSON_MODE` / `CRITIC_JSON_MODE` | Optional | `true`/`false`. Overrides whether JSON mode is requested (default: on, except for `api.anthropic.com`). |
 
 The backend doesn't read `.env` files itself. Copy `.env.example` to `.env`, fill it in, and load it into the shell before starting:
