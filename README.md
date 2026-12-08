@@ -40,7 +40,7 @@ npm run dev
 
 Frontend runs at `http://localhost:5173`
 
-The frontend talks only to the backend. It expects the backend at `http://127.0.0.1:8001`; point it elsewhere with `VITE_API_URL` (e.g. in `frontend/.env.local`). The dev server always uses port 5173 and stops with an error if that port is taken, because the backend only accepts requests from that address.
+The frontend talks only to the backend. In development (`npm run dev`) it expects the backend at `http://127.0.0.1:8001`; point it elsewhere with `VITE_API_URL` (e.g. in `frontend/.env.local`). `npm run build` targets the production API (`frontend/.env.production`); to build against your local backend instead, run `VITE_API_URL=http://127.0.0.1:8001 npm run build`. The dev server always uses port 5173 and stops with an error if that port is taken, because the backend only accepts requests from that address.
 
 **Configuration:** the backend reads these environment variables (names in `.env.example`; never commit real values):
 
