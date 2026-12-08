@@ -306,7 +306,7 @@ def test_non_public_source_rejected_without_request(monkeypatch, all_public):
 # ---------- providers / cross-model critic ----------
 
 LLM_VARS = ("LLM_API_KEY", "LLM_BASE_URL", "LLM_MODEL", "CRITIC_API_KEY", "CRITIC_BASE_URL", "CRITIC_MODEL",
-            "LLM_JSON_MODE", "CRITIC_JSON_MODE")
+            "LLM_JSON_MODE", "CRITIC_JSON_MODE", "LLM_TIMEOUT")
 
 
 @pytest.fixture
@@ -475,7 +475,7 @@ def test_failed_revision_keeps_first_draft(scripted):
     scripted([FAIL], revise_error=ValueError("bad json"))
     d = run(articles.generate_draft("difficulty"))
     assert d["article"]["title"] == "First draft"
-    assert d["thread"][-1] == {"role": "drafter", "model": "grok-test", "action": "revise", "error": "bad json"}
+    assert d["thread"][-1] == {"role": "drafter", "model": "grok-test", "action": "revise", "error": "ValueError: bad json"}
 
 
 def test_thread_keeps_each_version_of_the_article(scripted):
@@ -528,3 +528,43 @@ def test_json_mode_override(env):
     assert articles.llm_config("critic")["json_mode"] is False
     env.setenv("LLM_JSON_MODE", "false")
     assert articles.llm_config("drafter")["json_mode"] is False
+
+
+# ---------- timeouts and error messages ----------
+
+def test_llm_timeout_setting(env):
+    assert articles.llm_timeout() == 90.0
+    env.setenv("LLM_TIMEOUT", "240")
+    assert articles.llm_timeout() == 240.0
+    for bad in ("abc", "0", "-5"):
+        env.setenv("LLM_TIMEOUT", bad)
+        assert articles.llm_timeout() == 90.0
+
+
+def test_describe_error_is_never_blank():
+    assert articles.describe_error(ValueError("bad json")) == "ValueError: bad json"
+    assert articles.describe_error(TimeoutError()) == "TimeoutError"
+
+
+def test_llm_timeout_gives_a_clear_message(env):
+    env.setenv("LLM_TIMEOUT", "120")
+    seen = {}
+
+    class SlowClient:
+        def __init__(self, *a, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def post(self, url, headers, json, timeout):
+            seen["timeout"] = timeout
+            raise articles.httpx.ReadTimeout("")
+
+    env.setattr(articles.httpx, "AsyncClient", SlowClient)
+    with pytest.raises(TimeoutError, match=r"drafter LLM call \(grok-test\) exceeded 120s"):
+        run(articles.call_llm([{"role": "user", "content": "x"}]))
+    assert seen["timeout"] == 120.0
