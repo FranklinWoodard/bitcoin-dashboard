@@ -9,7 +9,7 @@ api.franklinwoodard.com   → Fly.io             (backend/, one FastAPI machine 
 DNS                       → Cloudflare
 ```
 
-**Status:** the frontend section is ready. The backend section depends on the deploy PR for #29 (`DATA_DIR`, background generation, `Dockerfile`, `fly.toml`); commands there are final once that PR merges. Update this file after the first real deploy with anything that differed.
+**Status:** frontend and backend sections are ready once the #29 backend PR merges.
 
 ---
 
@@ -45,15 +45,11 @@ DNS                       → Cloudflare
    | Build command | `npm run build` |
    | Build output directory | `dist` |
 
-3. **Environment variables** (Production):
-
-   | Name | Value | Why |
-   |---|---|---|
-   | `VITE_API_URL` | `https://api.franklinwoodard.com` | Baked into the build; without it the site calls `127.0.0.1:8001` |
+3. **API address:** nothing to set. `frontend/.env.production` (committed; the URL is public) gives the build `VITE_API_URL=https://api.franklinwoodard.com`, and the build fails if it's missing, so a build can never silently point visitors at `127.0.0.1`. To point a build elsewhere, set `VITE_API_URL` as a Pages environment variable; it overrides the file.
 
    Node is pinned to 22 by `frontend/.node-version`, which Pages reads from the root directory. To override it, add `NODE_VERSION`.
 
-4. **Save and deploy.** The site appears at `https://<project>.pages.dev`. It shows "Unavailable" cards until the API is live (step 3); that's expected.
+4. **Save and deploy.** The site appears at `https://<project>.pages.dev`. It shows "Unavailable" cards until the API is live (section 3); that's expected.
 5. **Custom domains → Set up a domain:** add `franklinwoodard.com`, then `www.franklinwoodard.com`. Cloudflare creates the DNS records.
 6. **www → apex redirect:** Rules → Redirect Rules → Create: *hostname equals* `www.franklinwoodard.com` → dynamic redirect to `concat("https://franklinwoodard.com", http.request.uri.path)`, status 301, preserve query string.
 
@@ -64,25 +60,22 @@ DNS                       → Cloudflare
 
 ## 3. Backend: Fly.io
 
-*Final once the #29 backend PR merges; check it against that PR's `fly.toml`.*
-
 From `backend/`:
 
 ```bash
-fly launch --no-deploy            # uses the repo's fly.toml; keep the app name it proposes or set one
+fly launch --no-deploy            # uses the repo's fly.toml; the app name may be taken, so accept or change what fly proposes
 fly volumes create data --size 1  # 1 GB, same region as the app
 fly secrets set \
   ADMIN_KEY='<new production key>' \
   LLM_API_KEY='...' LLM_BASE_URL='...' LLM_MODEL='...' \
-  ALLOWED_ORIGINS='https://franklinwoodard.com,https://www.franklinwoodard.com' \
-  DATA_DIR='/data'
+  ALLOWED_ORIGINS='https://franklinwoodard.com,https://www.franklinwoodard.com'
 # optional cross-model critic:
 # fly secrets set CRITIC_API_KEY='...' CRITIC_BASE_URL='...' CRITIC_MODEL='...'
 fly deploy
 fly status                        # exactly one machine, started
 ```
 
-`fly.toml` must keep **one machine, always running** (`min_machines_running = 1`, `auto_stop_machines = "off"`, no autoscaling). The in-memory cache, SQLite history, article files and the 10-minute history sampler all assume a single, always-on process.
+`DATA_DIR=/data` is set in `fly.toml` `[env]` (not a secret). Region is `den`. `fly.toml` keeps **one machine, always running** (`min_machines_running = 1`, `auto_stop_machines = "off"`, no autoscaling). The in-memory cache, SQLite history, article files and the 10-minute history sampler all assume a single, always-on process.
 
 ## 4. API domain
 
@@ -115,7 +108,7 @@ curl -s -X POST $API/api/articles/generate -H "X-Admin-Key: $PROD_ADMIN_KEY" \
 curl -s $API/api/articles/pending -H "X-Admin-Key: $PROD_ADMIN_KEY"
 ```
 
-Generation runs in the background (after the #29 backend PR): the draft appears in `pending` as running, then ready or failed.
+Generation runs in the background: the draft appears in `pending` as `running`, then `ready` or `failed`.
 
 ## 7. Enforce the Content-Security-Policy
 

@@ -91,18 +91,18 @@ Visual rules live in `docs/design.md`.
 ## Article generation flow (#17)
 
 Admin-key protected:
-- `POST /api/articles/generate` — drafter LLM → eval + critic → at most one revision by the drafter → eval + critic → pending draft
-- `GET /api/articles/pending` — list drafts
-- `POST /api/articles/reject` — discard draft
-- `POST /api/articles/approve` — re-check + human gate → published (ai_assisted: true)
+- `POST /api/articles/generate` — returns `{draft_id, status: "running"}` immediately; generation runs in the background. The draft appears in `/pending` with `status: running | ready | failed`, `started`/`finished` timestamps, and `error` on failure.
+- `GET /api/articles/pending` — list drafts (including running ones)
+- `POST /api/articles/reject` — discard draft (409 if still running)
+- `POST /api/articles/approve` — re-check + human gate → published (ai_assisted: true); 409 if still running
 
-Approval re-runs every check (schema, content rules, source reachability). `override: true` skips content rules only, never the schema, and is recorded on the article. Source checks only request https URLs whose host resolves to public IPs, follow at most 3 redirects with the same check on every hop, and read only the status line.
+On startup any leftover `running` drafts are marked `failed` (a restart killed them). Approval re-runs every check (schema, content rules, source reachability). `override: true` skips content rules only, never the schema, and is recorded on the article. Source checks only request https URLs whose host resolves to public IPs, follow at most 3 redirects with the same check on every hop, and read only the status line.
 
 **Drafter and critic (cross-model):** the drafter uses `LLM_*`; the critic uses `CRITIC_*` when `CRITIC_API_KEY` is set, otherwise the drafter's settings, so one model can draft and another review (e.g. Grok drafts, Claude critiques). Both go through the OpenAI-compatible `/chat/completions` API. For `api.anthropic.com` the backend omits `response_format` and `temperature` (that endpoint rejects `json_object` and, on newer models, temperature below 1) and parses JSON from the reply text. If the checks or the critic fail, the drafter revises once (`MAX_REVISIONS = 1`); a critic that errored does not trigger a revision on its own. Each draft stores `thread`, the ordered turns: `drafter` (draft/revise, with the `article` it produced), `critic` (score, problems, eval errors, model name; on the second pass also `resolved` and `unresolved`, because the critic is given the earlier problems and asked whether each was actually fixed), and a `decision` turn recording which version was `kept`. A revision replaces the first draft only if it ranks at least as well (valid schema, then no check failures, then a critic pass, then fewer failures, then a higher score); a worse revision is recorded but not kept. The human gate is unchanged.
 
-JSON mode defaults from the host (off for `api.anthropic.com`); `LLM_JSON_MODE` / `CRITIC_JSON_MODE` (`true`/`false`) override it, e.g. behind a gateway. With JSON mode off, temperature is left at the provider's default, so critic scores vary more between runs. One generation makes up to four LLM calls (90s timeout each) plus two rounds of source checks, so it can take minutes; callers such as the Wheel hub need a long timeout until generation becomes a background job. Each LLM call is limited to `LLM_TIMEOUT` seconds (default 90); a timeout fails with a message naming the role, model and limit, and every generation error returned to the caller includes its exception type, so it is never blank.
+JSON mode defaults from the host (off for `api.anthropic.com`); `LLM_JSON_MODE` / `CRITIC_JSON_MODE` (`true`/`false`) override it, e.g. behind a gateway. With JSON mode off, temperature is left at the provider's default, so critic scores vary more between runs. One generation makes up to four LLM calls (90s timeout each) plus two rounds of source checks, so it can take minutes. Generation is now a background job so callers (including the Wheel hub) receive an immediate response and poll `/pending`.
 
-**Storage (current decision):** drafts and published articles live in `backend/data/*.json` on the server (gitignored, atomic writes, corrupt files raise rather than reset). A hosted deploy needs a persistent volume. Moving published articles into the repo (reviewed like code) remains an open option.
+**Storage (current decision):** drafts and published articles live in files under `DATA_DIR` (default `backend/data`, Fly volume at `/data`). Gitignored, atomic writes, corrupt files raise rather than reset. A hosted deploy needs a persistent volume. Moving published articles into the repo (reviewed like code) remains an open option.
 
 ## Relation to the larger vision
 

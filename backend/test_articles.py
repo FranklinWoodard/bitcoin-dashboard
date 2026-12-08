@@ -319,3 +319,226 @@ def test_non_public_source_rejected_without_request(monkeypatch, all_public):
     monkeypatch.setattr(articles.httpx, "AsyncClient", fake_client({}))
     errs = run(check_sources(sources("http://a.org/", "https://internal.local/")))
     assert len(errs) == 2 and all("not public" in e for e in errs)
+
+
+# ---------- providers / cross-model critic ----------
+
+LLM_VARS = ("LLM_API_KEY", "LLM_BASE_URL", "LLM_MODEL", "CRITIC_API_KEY", "CRITIC_BASE_URL", "CRITIC_MODEL",
+            "LLM_JSON_MODE", "CRITIC_JSON_MODE", "LLM_TIMEOUT")
+
+
+@pytest.fixture
+def env(monkeypatch):
+    for v in LLM_VARS:
+        monkeypatch.delenv(v, raising=False)
+    monkeypatch.setenv("LLM_API_KEY", "xai-key")
+    monkeypatch.setenv("LLM_BASE_URL", "https://api.x.ai/v1")
+    monkeypatch.setenv("LLM_MODEL", "grok-test")
+    return monkeypatch
+
+
+def test_critic_falls_back_to_drafter_settings(env):
+    assert articles.llm_config("critic") == articles.llm_config("drafter")
+    assert articles.llm_config("critic")["model"] == "grok-test"
+
+
+def test_critic_uses_its_own_provider(env):
+    env.setenv("CRITIC_API_KEY", "anthropic-key")
+    env.setenv("CRITIC_BASE_URL", "https://api.anthropic.com/v1/")
+    env.setenv("CRITIC_MODEL", "claude-test")
+    c = articles.llm_config("critic")
+    assert (c["api_key"], c["base_url"], c["model"]) == ("anthropic-key", "https://api.anthropic.com/v1", "claude-test")
+    assert c["json_mode"] is False
+    assert articles.llm_config("drafter")["json_mode"] is True
+
+
+def test_critic_key_without_model_is_an_error(env):
+    env.setenv("CRITIC_API_KEY", "k")
+    with pytest.raises(RuntimeError, match="CRITIC_BASE_URL and CRITIC_MODEL"):
+        articles.llm_config("critic")
+
+
+def _capture_client(sent):
+    class Resp:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"choices": [{"message": {"content": "{}"}}]}
+
+    class Client:
+        def __init__(self, *a, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def post(self, url, headers, json, timeout):
+            sent.append({"url": url, "headers": headers, "json": json})
+            return Resp()
+
+    return Client
+
+
+def test_call_llm_payload_per_provider(env):
+    env.setenv("CRITIC_API_KEY", "anthropic-key")
+    env.setenv("CRITIC_BASE_URL", "https://api.anthropic.com/v1")
+    env.setenv("CRITIC_MODEL", "claude-test")
+    sent = []
+    env.setattr(articles.httpx, "AsyncClient", _capture_client(sent))
+    run(articles.call_llm([{"role": "user", "content": "x"}], temperature=0.1))
+    run(articles.call_llm([{"role": "user", "content": "x"}], temperature=0.1, role="critic"))
+    grok, claude = sent
+    assert grok["url"] == "https://api.x.ai/v1/chat/completions"
+    assert grok["json"]["response_format"] == {"type": "json_object"} and grok["json"]["temperature"] == 0.1
+    assert claude["url"] == "https://api.anthropic.com/v1/chat/completions"
+    assert claude["headers"]["Authorization"] == "Bearer anthropic-key"
+    assert "response_format" not in claude["json"] and "temperature" not in claude["json"]
+
+
+@pytest.mark.parametrize("content", [
+    '{"score": 4}',
+    '```json\n{"score": 4}\n```',
+    'Here is my review:\n{"score": 4}\nThanks.',
+])
+def test_parse_json_tolerates_wrapping(content):
+    assert articles.parse_json(content) == {"score": 4}
+
+
+@pytest.fixture
+def scripted(env, no_source_check):
+    """Script the drafter, the reviser and the critic; record what they were given."""
+    calls = {"revise": [], "critic": 0, "critic_previous": []}
+
+    def setup(critic_results, revised=None, revise_error=None):
+        async def draft(prompt):
+            return valid_article(title="First draft")
+
+        async def revise(prompt, article, errors, critic):
+            calls["revise"].append({"errors": errors, "critic": critic})
+            if revise_error:
+                raise revise_error
+            return revised or valid_article(title="Revised draft")
+
+        async def critic(prompt, article, previous_problems=None):
+            result = critic_results[min(calls["critic"], len(critic_results) - 1)]
+            calls["critic"] += 1
+            calls["critic_previous"].append(previous_problems)
+            return result
+
+        env.setattr(articles, "generate_structured", draft)
+        env.setattr(articles, "revise_structured", revise)
+        env.setattr(articles, "critic_pass", critic)
+        return calls
+
+    return setup
+
+
+PASS = {"score": 5, "problems": [], "pass": True}
+FAIL = {"score": 2, "problems": ["claims a figure without a source"], "pass": False}
+
+
+def test_no_revision_when_first_draft_passes(scripted):
+    calls = scripted([PASS])
+    d = run(articles.generate_draft("difficulty"))
+    assert d["revisions"] == 0 and calls["revise"] == []
+    assert [t["role"] for t in d["thread"]] == ["drafter", "critic"]
+    assert d["ready_for_approval"] is True
+
+
+def test_failed_critic_triggers_one_revision(scripted):
+    calls = scripted([FAIL, PASS])
+    d = run(articles.generate_draft("difficulty"))
+    assert d["revisions"] == 1
+    assert calls["revise"][0]["critic"]["problems"] == FAIL["problems"]
+    assert d["article"]["title"] == "Revised draft"
+    assert [(t["role"], t.get("action")) for t in d["thread"]] == [
+        ("drafter", "draft"), ("critic", None), ("drafter", "revise"), ("critic", None), ("decision", None)]
+    assert d["thread"][-1]["kept"] == "revision"
+    assert d["thread"][0]["model"] == "grok-test"
+    assert d["ready_for_approval"] is True
+    stored = load_pending()[d["draft_id"]]
+    assert stored["thread"] == d["thread"] and stored["revisions"] == 1
+
+
+def test_revises_at_most_once(scripted):
+    calls = scripted([FAIL, FAIL])
+    d = run(articles.generate_draft("difficulty"))
+    assert len(calls["revise"]) == 1 and d["revisions"] == 1
+    assert d["ready_for_approval"] is False
+
+
+def test_eval_errors_trigger_revision_even_if_critic_passes(scripted, env):
+    calls = scripted([PASS])
+
+    async def short_draft(prompt):
+        return valid_article(body="too short")
+    env.setattr(articles, "generate_structured", short_draft)
+
+    d = run(articles.generate_draft("difficulty"))
+    assert "body length outside 200-700 words" in calls["revise"][0]["errors"]
+    assert d["eval_errors"] == []
+
+
+def test_critic_error_alone_does_not_trigger_revision(scripted):
+    calls = scripted([{"score": 0, "problems": ["critic error: boom"], "pass": False, "error": True}])
+    d = run(articles.generate_draft("difficulty"))
+    assert calls["revise"] == [] and d["revisions"] == 0
+
+
+def test_failed_revision_keeps_first_draft(scripted):
+    scripted([FAIL], revise_error=ValueError("bad json"))
+    d = run(articles.generate_draft("difficulty"))
+    assert d["article"]["title"] == "First draft"
+    assert d["thread"][-1] == {"role": "drafter", "model": "grok-test", "action": "revise", "error": "ValueError: bad json"}
+
+
+def test_thread_keeps_each_version_of_the_article(scripted):
+    scripted([FAIL, PASS])
+    d = run(articles.generate_draft("difficulty"))
+    drafts = [t["article"]["title"] for t in d["thread"] if t["role"] == "drafter"]
+    assert drafts == ["First draft", "Revised draft"]
+
+
+def test_worse_revision_does_not_replace_draft(scripted, env):
+    scripted([FAIL, PASS], revised=valid_article(title="Broken revision", category="opinion"))
+    d = run(articles.generate_draft("difficulty"))
+    assert d["article"]["title"] == "First draft"
+    assert d["eval_errors"] == [] and d["critic"] == FAIL
+    assert d["thread"][-1] == {"role": "decision", "kept": "draft",
+                               "reason": "the revision scored worse on checks or review"}
+    assert load_pending()[d["draft_id"]]["article"]["title"] == "First draft"
+
+
+def test_second_critic_is_told_previous_problems(scripted):
+    resolved = {**PASS, "resolved": FAIL["problems"], "unresolved": []}
+    calls = scripted([FAIL, resolved])
+    d = run(articles.generate_draft("difficulty"))
+    assert calls["critic_previous"] == [None, FAIL["problems"]]
+    final_review = [t for t in d["thread"] if t["role"] == "critic"][-1]
+    assert final_review["resolved"] == FAIL["problems"] and final_review["unresolved"] == []
+
+
+def test_background_success_keeps_started(scripted):
+    scripted([PASS])
+    draft_id = articles.start_generation("difficulty")
+    started = load_pending()[draft_id]["started"]
+    run(articles.run_generation_background(draft_id, "difficulty"))
+    item = load_pending()[draft_id]
+    assert item["status"] == "ready"
+    assert item["started"] == started
+    assert item["article"]["title"] == "First draft"
+
+
+def test_background_failure_sets_error(scripted, env):
+    async def boom(prompt):
+        raise RuntimeError("llm down")
+    env.setattr(articles, "generate_structured", boom)
+    draft_id = articles.start_generation("difficulty")
+    run(articles.run_generation_background(draft_id, "difficulty"))
+    item = load_pending()[draft_id]
+    assert item["status"] == "failed"
+    assert "RuntimeError" in item["error"]
