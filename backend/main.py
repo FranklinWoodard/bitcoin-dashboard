@@ -258,6 +258,14 @@ async def list_articles():
         for a in all_articles()
     ]
 
+# Must be registered before /api/articles/{slug}: FastAPI matches routes in order,
+# so otherwise "pending" is treated as an article slug and returns 404.
+@app.get("/api/articles/pending")
+async def get_pending(x_admin_key: str | None = Header(default=None)):
+    if not ADMIN_KEY or not x_admin_key or not secrets.compare_digest(x_admin_key, ADMIN_KEY):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    return list_pending()
+
 @app.get("/api/articles/{slug}")
 async def get_article(slug: str):
     for a in all_articles():
@@ -302,12 +310,6 @@ async def approve_article(
     except Exception as e:
         log.exception("approve failed")
         raise HTTPException(status_code=500, detail=str(e))
-
-@app.get("/api/articles/pending")
-async def get_pending(x_admin_key: str | None = Header(default=None)):
-    if not ADMIN_KEY or not x_admin_key or not secrets.compare_digest(x_admin_key, ADMIN_KEY):
-        raise HTTPException(status_code=401, detail="Unauthorized")
-    return list_pending()
 
 @app.post("/api/articles/reject")
 async def reject_article(
