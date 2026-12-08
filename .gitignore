@@ -17,5 +17,11 @@ dist/
 .vscode/
 *.swp
 
+# Secrets: never commit real keys (templates and the public production build config are fine)
+.env
+.env.*
+!.env.example
+!frontend/.env.production
+
 # Metric history data
 backend/data/
