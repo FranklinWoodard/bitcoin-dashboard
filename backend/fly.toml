@@ -1,8 +1,11 @@
 app = "bitcoin-dashboard"
-primary_region = "sjc"
+primary_region = "den"
 
 [build]
   dockerfile = "Dockerfile"
+
+[env]
+  DATA_DIR = "/data"
 
 [http_service]
   internal_port = 8080
