@@ -100,7 +100,7 @@ curl -s -X POST $API/api/articles/reject -H "X-Admin-Key: $KEY" \
 
 Drafts and published articles are stored in `backend/data/` (gitignored). On a hosted server that folder needs a persistent disk, or articles are lost on redeploy.
 
-**Deploying:** the frontend uses client-side routing, so the host must serve `index.html` for every path (an "SPA rewrite"). The backend's CORS allowlist must include the production origin.
+**Deploying:** see [`docs/deploy.md`](docs/deploy.md): frontend on Cloudflare Pages, backend on Fly.io with a persistent volume, DNS on Cloudflare.
 
 ## Roadmap
 
