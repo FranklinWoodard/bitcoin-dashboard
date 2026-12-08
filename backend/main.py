@@ -121,6 +121,8 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Bitcoin Network Dashboard API", lifespan=lifespan)
 
+# Browser origins allowed to call the API. Local dev by default; add the production
+# site at deploy time, e.g. ALLOWED_ORIGINS="https://franklinwoodard.com".
 DEFAULT_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"]
 ALLOWED_ORIGINS = DEFAULT_ORIGINS + [
     o.strip() for o in os.environ.get("ALLOWED_ORIGINS", "").split(",") if o.strip()
@@ -258,6 +260,8 @@ async def list_articles():
         for a in all_articles()
     ]
 
+# Must be registered before /api/articles/{slug}: FastAPI matches routes in order,
+# so otherwise "pending" is treated as an article slug and returns 404.
 @app.get("/api/articles/pending")
 async def get_pending(x_admin_key: str | None = Header(default=None)):
     if not ADMIN_KEY or not x_admin_key or not secrets.compare_digest(x_admin_key, ADMIN_KEY):
@@ -303,7 +307,10 @@ async def approve_article(
     except DraftNotFound:
         raise HTTPException(status_code=404, detail="draft not found")
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        msg = str(e)
+        if "still generating" in msg:
+            raise HTTPException(status_code=409, detail=msg)
+        raise HTTPException(status_code=400, detail=msg)
     except Exception as e:
         log.exception("approve failed")
         raise HTTPException(status_code=500, detail=str(e))
@@ -318,6 +325,10 @@ async def reject_article(
     draft_id = body.get("draft_id", "").strip()
     if not draft_id:
         raise HTTPException(status_code=400, detail="draft_id required")
+    pending = list_pending()
+    item = next((p for p in pending if p["draft_id"] == draft_id), None)
+    if item and item.get("status") == "running":
+        raise HTTPException(status_code=409, detail="draft is still generating")
     if not reject_draft(draft_id):
-        raise HTTPException(status_code=404, detail="draft not found or still running")
+        raise HTTPException(status_code=404, detail="draft not found")
     return {"status": "rejected", "draft_id": draft_id}
