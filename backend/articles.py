@@ -1,5 +1,6 @@
 import asyncio
 import ipaddress
+import copy
 import json
 import os
 import re
@@ -177,22 +178,58 @@ async def check_sources(article: dict) -> list[str]:
                 errors.append(f"source check failed: {url}")
     return errors
 
-async def call_llm(messages: list[dict], temperature: float = 0.3) -> str:
-    api_key = os.environ.get("LLM_API_KEY")
-    base_url = os.environ.get("LLM_BASE_URL", "https://api.openai.com/v1")
-    model = os.environ.get("LLM_MODEL", "gpt-4o-mini")
+MAX_REVISIONS = 1
+# Anthropic's OpenAI-compatible endpoint rejects response_format json_object and,
+# on newer models, any temperature below 1. For it we omit both and parse JSON from text.
+NO_JSON_MODE_HOSTS = {"api.anthropic.com"}
+
+def llm_config(role: str = "drafter") -> dict:
+    """Provider settings for a role.
+
+    drafter: LLM_API_KEY / LLM_BASE_URL / LLM_MODEL.
+    critic:  CRITIC_API_KEY / CRITIC_BASE_URL / CRITIC_MODEL when CRITIC_API_KEY is set
+             (all three required), otherwise the drafter's settings.
+    """
+    prefix = "CRITIC" if role == "critic" and os.environ.get("CRITIC_API_KEY") else "LLM"
+    api_key = os.environ.get(f"{prefix}_API_KEY")
+    base_url = os.environ.get(f"{prefix}_BASE_URL", "" if prefix == "CRITIC" else "https://api.openai.com/v1")
+    model = os.environ.get(f"{prefix}_MODEL", "" if prefix == "CRITIC" else "gpt-4o-mini")
     if not api_key:
-        raise RuntimeError("LLM_API_KEY not set")
+        raise RuntimeError(f"{prefix}_API_KEY not set")
+    if not base_url or not model:
+        raise RuntimeError("CRITIC_API_KEY is set, so CRITIC_BASE_URL and CRITIC_MODEL are required")
+    base_url = base_url.rstrip("/")
+    json_mode = urlsplit(base_url).hostname not in NO_JSON_MODE_HOSTS
+    # Explicit override, e.g. when a provider is reached through a gateway with another host.
+    override = os.environ.get(f"{prefix}_JSON_MODE", "").strip().lower()
+    if override in ("true", "false"):
+        json_mode = override == "true"
+    return {"api_key": api_key, "base_url": base_url, "model": model, "json_mode": json_mode}
+
+def parse_json(content: str) -> dict:
+    """Parse a model's JSON reply, tolerating ```json fences or text around the object."""
+    text = content.strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```[a-zA-Z]*\s*|\s*```$", "", text)
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        start, end = text.find("{"), text.rfind("}")
+        if start == -1 or end <= start:
+            raise
+        return json.loads(text[start:end + 1])
+
+async def call_llm(messages: list[dict], temperature: float = 0.3, role: str = "drafter") -> str:
+    cfg = llm_config(role)
+    payload = {"model": cfg["model"], "messages": messages}
+    if cfg["json_mode"]:
+        payload["response_format"] = {"type": "json_object"}
+        payload["temperature"] = temperature
     async with httpx.AsyncClient() as client:
         r = await client.post(
-            f"{base_url}/chat/completions",
-            headers={"Authorization": f"Bearer {api_key}"},
-            json={
-                "model": model,
-                "messages": messages,
-                "response_format": {"type": "json_object"},
-                "temperature": temperature,
-            },
+            f"{cfg['base_url']}/chat/completions",
+            headers={"Authorization": f"Bearer {cfg['api_key']}"},
+            json=payload,
             timeout=90.0,
         )
         r.raise_for_status()
@@ -214,23 +251,49 @@ If composite, disclose in the first paragraph and notes.
 Topic:
 """ + prompt
     content = await call_llm([{"role": "user", "content": schema_prompt}])
-    return json.loads(content)
+    return parse_json(content)
 
-async def critic_pass(prompt: str, article: dict) -> dict:
+async def revise_structured(prompt: str, article: dict, errors: list[str], critic: dict) -> dict:
+    """The drafter rewrites its draft once, given the checks' and the critic's findings."""
+    request = f"""
+You wrote the draft below. Automatic checks and a separate reviewer found problems.
+Fix every problem and keep what already works. Replace any source that failed to resolve
+with a real, reachable primary source, or drop the claim it supported.
+Return ONLY the full article as JSON with the same keys. No hype. No price talk.
+
+Topic: {prompt}
+Automatic check failures: {json.dumps(errors)}
+Reviewer score: {critic.get("score")}/5
+Reviewer problems: {json.dumps(critic.get("problems", []))}
+Draft: {json.dumps(article)}
+"""
+    content = await call_llm([{"role": "user", "content": request}])
+    return parse_json(content)
+
+async def critic_pass(prompt: str, article: dict, previous_problems: list[str] | None = None) -> dict:
+    follow_up = ""
+    keys = '"score": int, "problems": [string], "pass": bool'
+    if previous_problems:
+        follow_up = f"""
+This is a revised draft. A previous review raised these problems:
+{json.dumps(previous_problems)}
+For each one, decide whether the revision actually resolves it (not just rewords it).
+"""
+        keys += ', "resolved": [string], "unresolved": [string]'
     rubric = f"""
 You are a strict critic for an educational Bitcoin site aimed at skeptics.
 Score 1-5 on accuracy, sourcing, understatement, usefulness to a skeptic.
-Return ONLY JSON: {{"score": int, "problems": [string], "pass": bool}}
+Return ONLY JSON: {{{keys}}}
 pass true only if score >= 4 and problems empty or trivial.
-
+{follow_up}
 Prompt: {prompt}
 Draft: {json.dumps(article)}
 """
     try:
-        content = await call_llm([{"role": "user", "content": rubric}], temperature=0.1)
-        return json.loads(content)
+        content = await call_llm([{"role": "user", "content": rubric}], temperature=0.1, role="critic")
+        return parse_json(content)
     except Exception as e:
-        return {"score": 0, "problems": [f"critic error: {e}"], "pass": False}
+        return {"score": 0, "problems": [f"critic error: {e}"], "pass": False, "error": True}
 
 def _dedupe_slug(slug: str, existing: list[str]) -> str:
     if slug not in existing:
@@ -243,21 +306,90 @@ def _dedupe_slug(slug: str, existing: list[str]) -> str:
 class DraftNotFound(Exception):
     pass
 
-async def generate_draft(prompt: str) -> dict:
-    expire_old_drafts()
-    raw = await generate_structured(prompt)
+def _model_name(role: str) -> str:
+    try:
+        return llm_config(role)["model"]
+    except RuntimeError:
+        return "unconfigured"
+
+async def _review(prompt: str, raw: dict, previous_problems: list[str] | None = None) -> tuple[list[str], dict]:
+    """Automatic checks, then the critic model (told the earlier problems on a revision)."""
     if "slug" in raw:
         raw["slug"] = slugify(raw["slug"])
     errors = eval_article(raw)
     if not any(e.startswith("schema") for e in errors):
         errors.extend(await check_sources(raw))
-    critic = await critic_pass(prompt, raw)
+    critic = await critic_pass(prompt, raw, previous_problems)
+    return errors, critic
+
+def _critic_turn(model: str, errors: list[str], critic: dict) -> dict:
+    return {
+        "role": "critic",
+        "model": model,
+        "score": critic.get("score"),
+        "pass": critic.get("pass") is True,
+        "problems": critic.get("problems", []),
+        "eval_errors": errors,
+        **({"resolved": critic.get("resolved", []), "unresolved": critic.get("unresolved", [])}
+           if "resolved" in critic or "unresolved" in critic else {}),
+    }
+
+def _needs_revision(errors: list[str], critic: dict) -> bool:
+    # A critic that errored out has nothing to act on; failed checks still do.
+    return bool(errors) or (critic.get("pass") is not True and not critic.get("error"))
+
+def _rank(errors: list[str], critic: dict) -> tuple:
+    """Higher is better: valid schema, then no check failures, then a critic pass,
+    then fewer failures, then a higher critic score."""
+    return (
+        not any(e.startswith("schema") for e in errors),
+        not errors,
+        critic.get("pass") is True,
+        -len(errors),
+        critic.get("score") or 0,
+    )
+
+async def generate_draft(prompt: str) -> dict:
+    """Draft → checks + critic → (at most MAX_REVISIONS) revise → checks + critic.
+
+    The drafter and critic can be different providers (see llm_config). Every turn is
+    recorded in `thread` so a reviewer can see the exchange, not just the final result.
+    """
+    expire_old_drafts()
+    drafter, critic_model = _model_name("drafter"), _model_name("critic")
+    raw = await generate_structured(prompt)
+    errors, critic = await _review(prompt, raw)
+    thread = [
+        {"role": "drafter", "model": drafter, "action": "draft", "article": copy.deepcopy(raw)},
+        _critic_turn(critic_model, errors, critic),
+    ]
+    revisions = 0
+    while revisions < MAX_REVISIONS and _needs_revision(errors, critic):
+        revisions += 1
+        try:
+            revised = await revise_structured(prompt, raw, errors, critic)
+        except Exception as e:
+            thread.append({"role": "drafter", "model": drafter, "action": "revise", "error": str(e)})
+            break
+        thread.append({"role": "drafter", "model": drafter, "action": "revise", "article": copy.deepcopy(revised)})
+        new_errors, new_critic = await _review(prompt, revised, critic.get("problems") or None)
+        thread.append(_critic_turn(critic_model, new_errors, new_critic))
+        # Keep whichever version is better; a worse revision never replaces a better draft.
+        if _rank(new_errors, new_critic) >= _rank(errors, critic):
+            raw, errors, critic = revised, new_errors, new_critic
+            thread.append({"role": "decision", "kept": "revision"})
+        else:
+            thread.append({"role": "decision", "kept": "draft",
+                           "reason": "the revision scored worse on checks or review"})
+
     draft_id = str(uuid.uuid4())[:8]
     pending = load_pending()
     pending[draft_id] = {
         "article": raw,
         "eval_errors": errors,
         "critic": critic,
+        "thread": thread,
+        "revisions": revisions,
         "prompt": prompt,
         "created": int(time.time())
     }
@@ -267,6 +399,8 @@ async def generate_draft(prompt: str) -> dict:
         "article": raw,
         "eval_errors": errors,
         "critic": critic,
+        "thread": thread,
+        "revisions": revisions,
         "ready_for_approval": len(errors) == 0 and critic.get("pass") is True
     }
 
