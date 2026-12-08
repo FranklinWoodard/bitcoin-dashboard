@@ -45,15 +45,11 @@ DNS                       → Cloudflare
    | Build command | `npm run build` |
    | Build output directory | `dist` |
 
-3. **Environment variables** (Production):
-
-   | Name | Value | Why |
-   |---|---|---|
-   | `VITE_API_URL` | `https://api.franklinwoodard.com` | Baked into the build; without it the site calls `127.0.0.1:8001` |
+3. **API address:** nothing to set. `frontend/.env.production` (committed; the URL is public) gives the build `VITE_API_URL=https://api.franklinwoodard.com`, and the build fails if it's missing, so a build can never silently point visitors at `127.0.0.1`. To point a build elsewhere, set `VITE_API_URL` as a Pages environment variable; it overrides the file.
 
    Node is pinned to 22 by `frontend/.node-version`, which Pages reads from the root directory. To override it, add `NODE_VERSION`.
 
-4. **Save and deploy.** The site appears at `https://<project>.pages.dev`. It shows "Unavailable" cards until the API is live (step 3); that's expected.
+4. **Save and deploy.** The site appears at `https://<project>.pages.dev`. It shows "Unavailable" cards until the API is live (section 3); that's expected.
 5. **Custom domains → Set up a domain:** add `franklinwoodard.com`, then `www.franklinwoodard.com`. Cloudflare creates the DNS records.
 6. **www → apex redirect:** Rules → Redirect Rules → Create: *hostname equals* `www.franklinwoodard.com` → dynamic redirect to `concat("https://franklinwoodard.com", http.request.uri.path)`, status 301, preserve query string.
 
