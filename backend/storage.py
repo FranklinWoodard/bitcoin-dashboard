@@ -3,12 +3,13 @@ import time
 from contextlib import closing
 from pathlib import Path
 from typing import List, Dict, Any
+from paths import data_dir
 
-DB_PATH = Path(__file__).parent / "data" / "metrics.db"
-DB_PATH.parent.mkdir(exist_ok=True)
+def _db_path() -> Path:
+    return data_dir() / "metrics.db"
 
 def _conn():
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(_db_path())
     conn.execute("""
         CREATE TABLE IF NOT EXISTS metrics (
             metric TEXT NOT NULL,
