@@ -69,3 +69,4 @@ def test_stale_fallback(monkeypatch):
 def test_503_when_never_succeeded(monkeypatch):
     upstream(monkeypatch, error=RuntimeError("mempool down"))
     assert client.get("/api/blocks/recent").status_code == 503
+
