@@ -1,4 +1,4 @@
-from fastapi import FastAPI, HTTPException, Header, Body, Query
+from fastapi import FastAPI, HTTPException, Header, Body, Query, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
 import httpx
@@ -12,7 +12,8 @@ from storage import write_point, get_history, prune_old
 from blocks import build_recent_blocks, cache_is_fresh, issued_sats
 from articles import (
     load_articles, generate_draft, approve_draft, DraftNotFound,
-    list_pending, reject_draft, describe_error
+    list_pending, reject_draft, describe_error,
+    start_generation, run_generation_background, mark_leftover_running_failed
 )
 
 logging.basicConfig(level=logging.INFO)
@@ -113,6 +114,7 @@ async def sample_loop():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    mark_leftover_running_failed()
     task = asyncio.create_task(sample_loop())
     yield
     task.cancel()
@@ -275,6 +277,7 @@ async def get_article(slug: str):
 
 @app.post("/api/articles/generate")
 async def generate_article(
+    background_tasks: BackgroundTasks,
     x_admin_key: str | None = Header(default=None),
     body: dict = Body(default={})
 ):
@@ -283,11 +286,9 @@ async def generate_article(
     prompt = body.get("prompt", "").strip()
     if not prompt:
         raise HTTPException(status_code=400, detail="prompt required")
-    try:
-        return await generate_draft(prompt)
-    except Exception as e:
-        log.exception("generation failed")
-        raise HTTPException(status_code=502, detail=describe_error(e))
+    draft_id = start_generation(prompt)
+    background_tasks.add_task(run_generation_background, draft_id, prompt)
+    return {"draft_id": draft_id, "status": "running"}
 
 @app.post("/api/articles/approve")
 async def approve_article(
@@ -306,7 +307,10 @@ async def approve_article(
     except DraftNotFound:
         raise HTTPException(status_code=404, detail="draft not found")
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        msg = str(e)
+        if "still generating" in msg:
+            raise HTTPException(status_code=409, detail=msg)
+        raise HTTPException(status_code=400, detail=msg)
     except Exception as e:
         log.exception("approve failed")
         raise HTTPException(status_code=500, detail=str(e))
@@ -321,6 +325,10 @@ async def reject_article(
     draft_id = body.get("draft_id", "").strip()
     if not draft_id:
         raise HTTPException(status_code=400, detail="draft_id required")
+    pending = list_pending()
+    item = next((p for p in pending if p["draft_id"] == draft_id), None)
+    if item and item.get("status") == "running":
+        raise HTTPException(status_code=409, detail="draft is still generating")
     if not reject_draft(draft_id):
         raise HTTPException(status_code=404, detail="draft not found")
     return {"status": "rejected", "draft_id": draft_id}

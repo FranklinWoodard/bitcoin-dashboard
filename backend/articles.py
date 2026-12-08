@@ -2,6 +2,7 @@ import asyncio
 import ipaddress
 import copy
 import json
+import logging
 import os
 import re
 import socket
@@ -13,10 +14,15 @@ from typing import Literal
 from urllib.parse import urlsplit, urljoin
 import httpx
 from pydantic import BaseModel, HttpUrl, ValidationError, field_validator
+from paths import data_dir
 
-ARTICLES_PATH = Path(__file__).parent / "data" / "articles.json"
-PENDING_PATH = Path(__file__).parent / "data" / "pending_articles.json"
-ARTICLES_PATH.parent.mkdir(exist_ok=True)
+log = logging.getLogger("bitcoin-dashboard")
+
+def _articles_path() -> Path:
+    return data_dir() / "articles.json"
+
+def _pending_path() -> Path:
+    return data_dir() / "pending_articles.json"
 
 HYPE_WORDS = {"revolution", "moon", "guaranteed", "to the moon", "get rich", "lambo"}
 ALLOWED_METRICS = {"hashrate", "difficulty", "adjustment", "height", "nodes", "supply"}
@@ -59,26 +65,28 @@ def _atomic_write(path: Path, data: str):
     os.replace(tmp, path)
 
 def load_articles() -> list[dict]:
-    if not ARTICLES_PATH.exists():
+    p = _articles_path()
+    if not p.exists():
         return []
     try:
-        return json.loads(ARTICLES_PATH.read_text())
+        return json.loads(p.read_text())
     except Exception as e:
         raise RuntimeError(f"corrupt articles.json: {e}") from e
 
 def save_articles(articles: list[dict]):
-    _atomic_write(ARTICLES_PATH, json.dumps(articles, indent=2))
+    _atomic_write(_articles_path(), json.dumps(articles, indent=2))
 
 def load_pending() -> dict:
-    if not PENDING_PATH.exists():
+    p = _pending_path()
+    if not p.exists():
         return {}
     try:
-        return json.loads(PENDING_PATH.read_text())
+        return json.loads(p.read_text())
     except Exception as e:
         raise RuntimeError(f"corrupt pending_articles.json: {e}") from e
 
 def save_pending(pending: dict):
-    _atomic_write(PENDING_PATH, json.dumps(pending, indent=2))
+    _atomic_write(_pending_path(), json.dumps(pending, indent=2))
 
 def expire_old_drafts():
     pending = load_pending()
@@ -91,6 +99,19 @@ def expire_old_drafts():
     if changed:
         save_pending(pending)
     return pending
+
+def mark_leftover_running_failed():
+    """On startup, any draft still marked running was killed by a restart."""
+    pending = load_pending()
+    changed = False
+    for item in pending.values():
+        if item.get("status") == "running":
+            item["status"] = "failed"
+            item["error"] = "generation interrupted by restart"
+            item["finished"] = int(time.time())
+            changed = True
+    if changed:
+        save_pending(pending)
 
 async def _resolve(host: str, port: int) -> list[str]:
     infos = await asyncio.get_running_loop().getaddrinfo(host, port)
@@ -372,11 +393,12 @@ def _rank(errors: list[str], critic: dict) -> tuple:
         critic.get("score") or 0,
     )
 
-async def generate_draft(prompt: str) -> dict:
+async def generate_draft(prompt: str, draft_id: str | None = None) -> dict:
     """Draft → checks + critic → (at most MAX_REVISIONS) revise → checks + critic.
 
     The drafter and critic can be different providers (see llm_config). Every turn is
     recorded in `thread` so a reviewer can see the exchange, not just the final result.
+    If draft_id is given, the result is written under that id (background path).
     """
     expire_old_drafts()
     drafter, critic_model = _model_name("drafter"), _model_name("critic")
@@ -405,7 +427,7 @@ async def generate_draft(prompt: str) -> dict:
             thread.append({"role": "decision", "kept": "draft",
                            "reason": "the revision scored worse on checks or review"})
 
-    draft_id = str(uuid.uuid4())[:8]
+    draft_id = draft_id or str(uuid.uuid4())[:8]
     pending = load_pending()
     pending[draft_id] = {
         "article": raw,
@@ -414,7 +436,10 @@ async def generate_draft(prompt: str) -> dict:
         "thread": thread,
         "revisions": revisions,
         "prompt": prompt,
-        "created": int(time.time())
+        "status": "ready",
+        "created": pending.get(draft_id, {}).get("created", int(time.time())),
+        "started": pending.get(draft_id, {}).get("started"),
+        "finished": int(time.time())
     }
     save_pending(pending)
     return {
@@ -424,8 +449,35 @@ async def generate_draft(prompt: str) -> dict:
         "critic": critic,
         "thread": thread,
         "revisions": revisions,
+        "status": "ready",
         "ready_for_approval": len(errors) == 0 and critic.get("pass") is True
     }
+
+def start_generation(prompt: str) -> str:
+    """Create a running draft record and return its id. The caller starts the background task."""
+    draft_id = str(uuid.uuid4())[:8]
+    pending = load_pending()
+    pending[draft_id] = {
+        "prompt": prompt,
+        "status": "running",
+        "started": int(time.time()),
+        "created": int(time.time())
+    }
+    save_pending(pending)
+    return draft_id
+
+async def run_generation_background(draft_id: str, prompt: str):
+    """Background task: run generate_draft and write the result under the given id."""
+    try:
+        await generate_draft(prompt, draft_id=draft_id)
+    except Exception as e:
+        log.exception("generation %s failed", draft_id)
+        pending = load_pending()
+        if draft_id in pending:
+            pending[draft_id]["status"] = "failed"
+            pending[draft_id]["error"] = describe_error(e)
+            pending[draft_id]["finished"] = int(time.time())
+            save_pending(pending)
 
 async def approve_draft(draft_id: str, override: bool = False) -> dict:
     expire_old_drafts()
@@ -433,7 +485,9 @@ async def approve_draft(draft_id: str, override: bool = False) -> dict:
     if draft_id not in pending:
         raise DraftNotFound("draft not found")
     item = pending[draft_id]
-    raw = dict(item["article"])
+    if item.get("status") == "running":
+        raise ValueError("draft is still generating")
+    raw = dict(item.get("article") or {})
     try:
         validated = ArticleDraft.model_validate(raw)
         article = validated.model_dump(mode="json")
@@ -468,6 +522,8 @@ def list_pending() -> list[dict]:
 def reject_draft(draft_id: str) -> bool:
     pending = load_pending()
     if draft_id not in pending:
+        return False
+    if pending[draft_id].get("status") == "running":
         return False
     pending.pop(draft_id)
     save_pending(pending)

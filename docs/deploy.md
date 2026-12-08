@@ -9,7 +9,7 @@ api.franklinwoodard.com   → Fly.io             (backend/, one FastAPI machine 
 DNS                       → Cloudflare
 ```
 
-**Status:** the frontend section is ready. The backend section depends on the deploy PR for #29 (`DATA_DIR`, background generation, `Dockerfile`, `fly.toml`); commands there are final once that PR merges. Update this file after the first real deploy with anything that differed.
+**Status:** frontend and backend sections are ready once the #29 backend PR merges.
 
 ---
 
@@ -60,25 +60,22 @@ DNS                       → Cloudflare
 
 ## 3. Backend: Fly.io
 
-*Final once the #29 backend PR merges; check it against that PR's `fly.toml`.*
-
 From `backend/`:
 
 ```bash
-fly launch --no-deploy            # uses the repo's fly.toml; keep the app name it proposes or set one
+fly launch --no-deploy            # uses the repo's fly.toml; the app name may be taken, so accept or change what fly proposes
 fly volumes create data --size 1  # 1 GB, same region as the app
 fly secrets set \
   ADMIN_KEY='<new production key>' \
   LLM_API_KEY='...' LLM_BASE_URL='...' LLM_MODEL='...' \
-  ALLOWED_ORIGINS='https://franklinwoodard.com,https://www.franklinwoodard.com' \
-  DATA_DIR='/data'
+  ALLOWED_ORIGINS='https://franklinwoodard.com,https://www.franklinwoodard.com'
 # optional cross-model critic:
 # fly secrets set CRITIC_API_KEY='...' CRITIC_BASE_URL='...' CRITIC_MODEL='...'
 fly deploy
 fly status                        # exactly one machine, started
 ```
 
-`fly.toml` must keep **one machine, always running** (`min_machines_running = 1`, `auto_stop_machines = "off"`, no autoscaling). The in-memory cache, SQLite history, article files and the 10-minute history sampler all assume a single, always-on process.
+`DATA_DIR=/data` is set in `fly.toml` `[env]` (not a secret). Region is `den`. `fly.toml` keeps **one machine, always running** (`min_machines_running = 1`, `auto_stop_machines = "off"`, no autoscaling). The in-memory cache, SQLite history, article files and the 10-minute history sampler all assume a single, always-on process.
 
 ## 4. API domain
 
@@ -111,7 +108,7 @@ curl -s -X POST $API/api/articles/generate -H "X-Admin-Key: $PROD_ADMIN_KEY" \
 curl -s $API/api/articles/pending -H "X-Admin-Key: $PROD_ADMIN_KEY"
 ```
 
-Generation runs in the background (after the #29 backend PR): the draft appears in `pending` as running, then ready or failed.
+Generation runs in the background: the draft appears in `pending` as `running`, then `ready` or `failed`.
 
 ## 7. Enforce the Content-Security-Policy
 

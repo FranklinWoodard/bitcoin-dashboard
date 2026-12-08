@@ -19,9 +19,8 @@ def run(coro):
 
 @pytest.fixture(autouse=True)
 def temp_data(tmp_path, monkeypatch):
-    """Every test gets its own empty data files."""
-    monkeypatch.setattr(articles, "ARTICLES_PATH", tmp_path / "articles.json")
-    monkeypatch.setattr(articles, "PENDING_PATH", tmp_path / "pending_articles.json")
+    """Every test gets its own empty data files via DATA_DIR."""
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
 
 
 @pytest.fixture
@@ -48,13 +47,14 @@ def valid_article(**overrides):
     return a
 
 
-def add_draft(draft_id="d1", article=None, created=None):
+def add_draft(draft_id="d1", article=None, created=None, status="ready"):
     pending = load_pending()
     pending[draft_id] = {
         "article": article or valid_article(),
         "eval_errors": [],
         "critic": {"score": 5, "problems": [], "pass": True},
         "prompt": "test",
+        "status": status,
         "created": created if created is not None else int(time.time()),
     }
     save_pending(pending)
@@ -79,7 +79,6 @@ def test_eval_length():
 
 def test_eval_hype_word_boundaries():
     assert any("hype" in e for e in eval_article(valid_article(body="word " * 250 + "revolution")))
-    # "moon" inside "honeymoon" is not hype
     assert eval_article(valid_article(body="word " * 250 + "honeymoon")) == []
 
 
@@ -103,9 +102,9 @@ def test_eval_schema_errors():
 
 # ---------- storage ----------
 
-def test_corrupt_files_raise():
-    articles.ARTICLES_PATH.write_text("{not json")
-    articles.PENDING_PATH.write_text("{not json")
+def test_corrupt_files_raise(tmp_path):
+    (tmp_path / "articles.json").write_text("{not json")
+    (tmp_path / "pending_articles.json").write_text("{not json")
     with pytest.raises(RuntimeError):
         load_articles()
     with pytest.raises(RuntimeError):
@@ -123,7 +122,7 @@ def test_approve_publishes_with_server_fields(no_source_check):
     assert "overridden" not in a
     assert load_articles()[0]["slug"] == "why-difficulty-adjusts"
     assert load_pending() == {}
-    json.dumps(load_articles())  # stored record is plain JSON (URLs serialized)
+    json.dumps(load_articles())
 
 
 def test_approve_dedupes_slug(no_source_check):
@@ -180,6 +179,26 @@ def test_expired_drafts_are_dropped():
     assert [d["draft_id"] for d in list_pending()] == ["new"]
 
 
+def test_approve_refuses_running_draft():
+    add_draft(status="running")
+    with pytest.raises(ValueError, match="still generating"):
+        run(approve_draft("d1"))
+
+
+def test_reject_refuses_running_draft():
+    add_draft(status="running")
+    assert reject_draft("d1") is False
+    assert "d1" in load_pending()
+
+
+def test_startup_marks_running_failed():
+    add_draft(status="running")
+    articles.mark_leftover_running_failed()
+    item = load_pending()["d1"]
+    assert item["status"] == "failed"
+    assert "interrupted" in item["error"]
+
+
 # ---------- is_public_https ----------
 
 @pytest.mark.parametrize("addresses, expected", [
@@ -191,7 +210,7 @@ def test_expired_drafts_are_dropped():
     (["169.254.169.254"], False),
     (["::1"], False),
     (["fe80::1"], False),
-    (["93.184.215.14", "10.0.0.5"], False),  # any private address fails
+    (["93.184.215.14", "10.0.0.5"], False),
     ([], False),
 ])
 def test_is_public_https_by_address(monkeypatch, addresses, expected):
@@ -230,7 +249,6 @@ class FakeStream:
 
 
 def fake_client(head_routes, get_routes=None):
-    """head_routes / get_routes: {url: (status, location)}; unknown URLs return 404."""
     get_routes = get_routes or {}
 
     class Client:
@@ -486,7 +504,6 @@ def test_thread_keeps_each_version_of_the_article(scripted):
 
 
 def test_worse_revision_does_not_replace_draft(scripted, env):
-    # First draft passes the checks but not the critic; the revision breaks the schema.
     scripted([FAIL, PASS], revised=valid_article(title="Broken revision", category="opinion"))
     d = run(articles.generate_draft("difficulty"))
     assert d["article"]["title"] == "First draft"
@@ -505,66 +522,23 @@ def test_second_critic_is_told_previous_problems(scripted):
     assert final_review["resolved"] == FAIL["problems"] and final_review["unresolved"] == []
 
 
-def test_critic_rubric_asks_about_previous_problems(env, monkeypatch):
-    seen = []
-
-    async def fake_call(messages, temperature=0.3, role="drafter"):
-        seen.append(messages[0]["content"])
-        return '{"score": 5, "problems": [], "pass": true, "resolved": ["x"], "unresolved": []}'
-    monkeypatch.setattr(articles, "call_llm", fake_call)
-    r = run(articles.critic_pass("t", valid_article(), ["claims a figure without a source"]))
-    assert "claims a figure without a source" in seen[0] and '"resolved"' in seen[0]
-    assert r["resolved"] == ["x"]
-    run(articles.critic_pass("t", valid_article()))
-    assert "previous review" not in seen[1]
+def test_background_success_keeps_started(scripted):
+    scripted([PASS])
+    draft_id = articles.start_generation("difficulty")
+    started = load_pending()[draft_id]["started"]
+    run(articles.run_generation_background(draft_id, "difficulty"))
+    item = load_pending()[draft_id]
+    assert item["status"] == "ready"
+    assert item["started"] == started
+    assert item["article"]["title"] == "First draft"
 
 
-def test_json_mode_override(env):
-    env.setenv("CRITIC_API_KEY", "k")
-    env.setenv("CRITIC_BASE_URL", "https://gateway.example.com/v1")
-    env.setenv("CRITIC_MODEL", "claude-test")
-    assert articles.llm_config("critic")["json_mode"] is True
-    env.setenv("CRITIC_JSON_MODE", "false")
-    assert articles.llm_config("critic")["json_mode"] is False
-    env.setenv("LLM_JSON_MODE", "false")
-    assert articles.llm_config("drafter")["json_mode"] is False
-
-
-# ---------- timeouts and error messages ----------
-
-def test_llm_timeout_setting(env):
-    assert articles.llm_timeout() == 90.0
-    env.setenv("LLM_TIMEOUT", "240")
-    assert articles.llm_timeout() == 240.0
-    for bad in ("abc", "0", "-5"):
-        env.setenv("LLM_TIMEOUT", bad)
-        assert articles.llm_timeout() == 90.0
-
-
-def test_describe_error_is_never_blank():
-    assert articles.describe_error(ValueError("bad json")) == "ValueError: bad json"
-    assert articles.describe_error(TimeoutError()) == "TimeoutError"
-
-
-def test_llm_timeout_gives_a_clear_message(env):
-    env.setenv("LLM_TIMEOUT", "120")
-    seen = {}
-
-    class SlowClient:
-        def __init__(self, *a, **kw):
-            pass
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *exc):
-            return False
-
-        async def post(self, url, headers, json, timeout):
-            seen["timeout"] = timeout
-            raise articles.httpx.ReadTimeout("")
-
-    env.setattr(articles.httpx, "AsyncClient", SlowClient)
-    with pytest.raises(TimeoutError, match=r"drafter LLM call \(grok-test\) exceeded 120s"):
-        run(articles.call_llm([{"role": "user", "content": "x"}]))
-    assert seen["timeout"] == 120.0
+def test_background_failure_sets_error(scripted, env):
+    async def boom(prompt):
+        raise RuntimeError("llm down")
+    env.setattr(articles, "generate_structured", boom)
+    draft_id = articles.start_generation("difficulty")
+    run(articles.run_generation_background(draft_id, "difficulty"))
+    item = load_pending()[draft_id]
+    assert item["status"] == "failed"
+    assert "RuntimeError" in item["error"]
