@@ -126,11 +126,24 @@ Generation runs in the background: the draft appears in `pending` as `running`, 
 
 ## 7. Enforce the Content-Security-Policy
 
-After a clean smoke test with no CSP reports in the console (or once any reported source has been added to the policy), rename `Content-Security-Policy-Report-Only` to `Content-Security-Policy` in `frontend/public/_headers` and merge. Recheck the site after that deploy.
+**Enforced since 2026-12-09.** The policy in `frontend/public/_headers` allows only this site's own files, Google Fonts, `data:` images (the block wave), and `connect-src` to `https://api.franklinwoodard.com`.
 
-## 8. Rate limiting (after the API proxy is on)
+After any deploy that adds an external source, open the browser console on the live site. A `Refused to load ... because it violates the Content-Security-Policy` error names the source to add. To check before merging, open the branch's Pages preview: CSP errors show there too. Preview URLs aren't in `ALLOWED_ORIGINS`, so expect CORS errors on previews and ignore them. To back out fast: Pages → Deployments → previous deployment → Rollback.
 
-Cloudflare → Security → WAF → Rate limiting rules: requests to `api.franklinwoodard.com/api/articles/*` from one IP above ~20 per minute → block for 10 minutes. Read-only metric endpoints are cached by the backend, so they don't need a rule at first.
+## 8. Rate limiting (optional; needs the API proxy on)
+
+Not urgent. Metric endpoints are cached by the backend, so a flood mostly hits the cache, and admin endpoints need the key. Do this once there's real traffic or abuse in the logs.
+
+1. **Keep Fly's certificate renewable behind the proxy.** Run `fly certs setup api.franklinwoodard.com` and add the `_fly-ownership` TXT record it prints, or the `_acme-challenge` CNAME, as **DNS only**. Without one of these, Fly can't renew the certificate once Cloudflare sits in front of it.
+2. Cloudflare → SSL/TLS → **Full (strict)**.
+3. Switch the `api` record to **Proxied** (orange cloud), then check `curl -s https://api.franklinwoodard.com/health` and the live site.
+4. Cloudflare → Security → WAF → Rate limiting rules. The free plan gives **one rule**, with a 10-second period and a 10-second block:
+   - If: hostname equals `api.franklinwoodard.com`
+   - Characteristic: IP
+   - Rate: more than 20 requests per 10 seconds
+   - Action: Block for 10 seconds
+
+   The live site polls a handful of endpoints, so 20 per 10 seconds leaves normal visitors well clear of the limit.
 
 ## 9. Backups and restore
 

@@ -4,13 +4,15 @@ A full-stack, educational Bitcoin network dashboard displaying live blockchain d
 
 ## Current Status
 
-Multi-page site (home, network, articles, article reader, about) built to the design system in `docs/design.md`. Live data for six network metrics with backend caching, a single shared frontend poller, last-updated times and stale indicators. Explainers for every metric. Article prototype and 30-day metric history are in progress (see open issues).
+**Live at [franklinwoodard.com](https://franklinwoodard.com)** since 2026-12-08 (Cloudflare Pages + Fly.io; see `docs/deploy.md`).
+
+Multi-page site (home, articles, article reader, about) built to the design system in `docs/design.md`. Live data for six network metrics with backend caching, a single shared frontend poller, last-updated times and stale indicators. Explainers for every metric. Supply is calculated from block height. Articles are AI-drafted, checked by rules, a source check and a critic model, then approved by a human; the first ones are published. Metric history is sampled every 10 minutes; a 30-day backfill is next.
 
 ## Tech Stack
 
 - **Frontend:** React 19 + Vite
 - **Backend:** FastAPI (Python)
-- **Data:** Mempool.space, Blockchain.info, Bitnodes.io, CoinGecko (free public APIs)
+- **Data:** mempool.space, blockchain.info, btcnodes.io (free public APIs); supply calculated from block height
 
 ## Architecture
 
@@ -111,7 +113,7 @@ Drafts and published articles are stored in `backend/data/` (gitignored). On a h
 - [x] New-block pulse on the supply figure
 - [x] Design system and multi-page layout (`docs/design.md`)
 - [ ] 30-day metric history and sparklines
-- [ ] Bitcoin in the Wild articles
+- [x] Bitcoin in the Wild articles (AI-drafted, human-approved)
 - [ ] DCA Investment Calculator (Geometric Brownian Motion model)
 - [ ] Light mode toggle
-- [ ] Deployment to franklinwoodard.com
+- [x] Deployment to franklinwoodard.com
