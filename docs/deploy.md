@@ -132,6 +132,59 @@ After a clean smoke test with no CSP reports in the console (or once any reporte
 
 Cloudflare → Security → WAF → Rate limiting rules: requests to `api.franklinwoodard.com/api/articles/*` from one IP above ~20 per minute → block for 10 minutes. Read-only metric endpoints are cached by the backend, so they don't need a rule at first.
 
+## 9. Backups and restore
+
+Everything the backend keeps is on the one Fly volume at `/data`:
+
+| File | What | If lost |
+|---|---|---|
+| `articles.json` | Published articles | **Gone for good.** The site's real content |
+| `pending_articles.json` | Drafts awaiting review | Regenerate them |
+| `metrics.db` | History behind the trend lines (SQLite) | Trend lines restart from empty |
+
+A single volume lives on one host, with no replica. Two layers of backup cover it:
+
+**Layer 1: Fly snapshots (automatic).** Fly snapshots each volume once a day. Raise retention from the default 5 days to 14 once:
+
+```bash
+fly volumes list                                         # copy the volume id (vol_...)
+fly volumes update <volume-id> --snapshot-retention 14
+fly volumes snapshots list <volume-id>                   # check that daily snapshots exist
+```
+
+Snapshots are block copies held by Fly, and Fly bills for them. They protect against a bad deploy or a corrupted file. They are not a copy you hold yourself, and Fly's own docs say not to rely on them as your only backup.
+
+**Layer 2: a copy on your computer (manual).** Run this after every approval, and at least monthly:
+
+```bash
+scripts/backup-data.sh                       # writes ~/Backups/bitcoin-dashboard/<timestamp>/
+```
+
+It downloads `articles.json`, any pending drafts, and a consistent copy of `metrics.db`, then lists the articles it saved. Keep `~/Backups` outside the repo; the folder can sit in iCloud or a similar synced drive. The articles are public anyway, but drafts are not.
+
+**Restore one file** (for example, `articles.json` after a bad edit):
+
+```bash
+cd backend
+fly ssh sftp shell                           # then:  put <path on your computer>/articles.json /data/articles.json
+fly machine restart <machine-id>             # startup re-applies ownership to appuser and reloads the file
+curl -s https://api.franklinwoodard.com/api/articles | head -c 300
+```
+
+The restart matters: a file uploaded over SSH belongs to root, and the startup command `chown`s `/data` back to `appuser`.
+
+**Restore the whole volume from a snapshot** (if the volume is lost or badly corrupted):
+
+```bash
+fly volumes snapshots list <old-volume-id>
+fly volumes create data --snapshot-id <snapshot-id> --region dfw --size 1
+fly machine destroy <machine-id> --force     # the machine is tied to the old volume
+fly deploy                                   # the new machine mounts the restored volume
+fly volumes destroy <old-volume-id>          # only after you've checked the site
+```
+
+Practice this once, before you need it: restore a snapshot into a second volume, and compare `articles.json` with your local copy.
+
 ---
 
 ## Routine operations
@@ -144,8 +197,8 @@ Cloudflare → Security → WAF → Rate limiting rules: requests to `api.frankl
 | Change a secret | `fly secrets set NAME=value` (restarts the machine) |
 | Roll back the frontend | Pages → Deployments → previous deployment → Rollback |
 | Roll back the backend | `fly releases`, then `fly deploy --image <image of the good release>` |
-| Back up articles | `fly ssh sftp get /data/articles.json` after approving articles |
-| Volume snapshots | Fly takes daily snapshots (5-day retention by default; billed). `fly volumes snapshots list <volume-id>` |
+| Back up data | `scripts/backup-data.sh` after approving articles (step 9) |
+| Volume snapshots | Daily, automatic; retention 14 days (step 9). `fly volumes snapshots list <volume-id>` |
 | Restart | `fly machine restart <id>`; data on the volume survives |
 
 ## Costs (check before deploying; prices change)

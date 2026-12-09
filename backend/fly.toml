@@ -15,6 +15,7 @@ primary_region = 'dfw'
 [[mounts]]
   source = 'data'
   destination = '/data'
+  snapshot_retention = 14   # applies to volumes created by fly deploy; the existing one needs `fly volumes update` (runbook step 9)
 
 [http_service]
   internal_port = 8080
@@ -32,6 +33,6 @@ primary_region = 'dfw'
     path = '/health'
 
 [[vm]]
-  memory = '1gb'
+  memory = '512mb'
   cpu_kind = 'shared'
   cpus = 1
