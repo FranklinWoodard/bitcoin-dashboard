@@ -19,7 +19,7 @@ export const EXPLAINERS = {
   },
   nodes: {
     title: "What is a node?",
-    body: "A node is a computer running Bitcoin software that keeps a copy of the ledger and checks every block and transaction against the rules itself. If a block breaks the rules, the node rejects it, whoever produced it. This count covers only nodes that accept incoming connections and can be reached by the crawler (Bitnodes). Many more run privately and aren't counted, so treat it as a floor, not a total.",
+    body: "A node is a computer running Bitcoin software that keeps a copy of the ledger and checks every block and transaction against the rules itself. If a block breaks the rules, the node rejects it, whoever produced it. This count covers only nodes that accept incoming connections and can be reached by the crawler (btcnodes.io). Many more run privately and aren't counted, so treat it as a floor, not a total.",
   },
   supply: {
     title: "Why is the supply fixed?",
