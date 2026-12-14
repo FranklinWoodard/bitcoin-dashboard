@@ -9,8 +9,13 @@ primary_region = 'dfw'
 [build]
   dockerfile = 'Dockerfile'
 
+# Plain, non-secret config: committed and reviewable. Secrets (keys) go in `fly secrets`.
+# A Fly secret with the same name overrides a value here, so after moving a value
+# into this table, `fly secrets unset` the old secret (docs/deploy.md, "Config vs secrets").
 [env]
   DATA_DIR = '/data'
+  ALLOWED_ORIGINS = 'https://franklinwoodard.com,https://www.franklinwoodard.com,https://bitcoin-dashboard-aya.pages.dev'
+  LLM_TIMEOUT = '240'
 
 [[mounts]]
   source = 'data'

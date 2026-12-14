@@ -18,7 +18,7 @@ DNS                       → Cloudflare
 - [ ] Backend deploy PR for #29 merged (data directory, background generation, Dockerfile, `fly.toml`).
 - [ ] Decision on the old collaboration log in git history (commit `dead063`): private repo or history rewrite. Do this before sharing the URL.
 - [ ] Accounts: Cloudflare (free plan) and Fly.io (card on file).
-- [ ] A **new** production admin key (don't reuse the local one):
+- [ ] **New** production keys, two of them, not reused from local: a publish key (`ADMIN_KEY`) and a drafts key (`DRAFTS_KEY`). Generate each in your password manager (64 characters, letters and numbers) or with
       `python3 -c "import secrets; print(secrets.token_urlsafe(32))"`
 - [ ] Spending limits set at each LLM provider whose key goes on the server.
 - [ ] `flyctl` installed (`brew install flyctl`), then `fly auth login`.
@@ -75,17 +75,15 @@ From `backend/`:
 fly launch --no-deploy            # uses the repo's fly.toml; the app name may be taken, so accept or change what fly proposes
 fly volumes create data --size 1 --region dfw  # same region as the app; answer yes to the single-volume warning
 fly secrets set \
-  ADMIN_KEY='<new production key>' \
-  LLM_API_KEY='...' LLM_BASE_URL='...' LLM_MODEL='...' \
-  ALLOWED_ORIGINS='https://franklinwoodard.com,https://www.franklinwoodard.com,https://bitcoin-dashboard-aya.pages.dev' \
-  LLM_TIMEOUT='240'
+  ADMIN_KEY='<new publish key>' DRAFTS_KEY='<new drafts key>' \
+  LLM_API_KEY='...' LLM_BASE_URL='...' LLM_MODEL='...'
 # optional cross-model critic:
 # fly secrets set CRITIC_API_KEY='...' CRITIC_BASE_URL='...' CRITIC_MODEL='...'
 fly deploy
 fly status                        # exactly one machine, started
 ```
 
-`DATA_DIR=/data` is set in `fly.toml` `[env]` (not a secret). Region is `dfw` (Fly retired `den`). Memory is set in `fly.toml` (`[[vm]] memory = '512mb'`): set it **before** the first deploy, because `fly scale memory` only works once a machine exists. Run `fly` commands from `backend/` (where `fly.toml` lives) or pass `-a <app>`. `fly.toml` keeps **one machine, always running** (`min_machines_running = 1`, `auto_stop_machines = "off"`, no autoscaling). The in-memory cache, SQLite history, article files and the 10-minute history sampler all assume a single, always-on process.
+`DATA_DIR`, `ALLOWED_ORIGINS` and `LLM_TIMEOUT` are set in `fly.toml` `[env]` (not secrets; see "Config vs secrets" below). Region is `dfw` (Fly retired `den`). Memory is set in `fly.toml` (`[[vm]] memory = '512mb'`): set it **before** the first deploy, because `fly scale memory` only works once a machine exists. Run `fly` commands from `backend/` (where `fly.toml` lives) or pass `-a <app>`. `fly.toml` keeps **one machine, always running** (`min_machines_running = 1`, `auto_stop_machines = "off"`, no autoscaling). The in-memory cache, SQLite history, article files and the 10-minute history sampler all assume a single, always-on process.
 
 ## 4. API domain
 
@@ -113,13 +111,14 @@ fly status                        # exactly one machine, started
 
 ## 6. Generating articles in production
 
-Point the Wheel of Agents' `articles` tool at the production API (its `base_url`) with the **production** admin key in the Wheel's `.env`, or call the API directly:
+The Wheel of Agents' `articles-live` tool holds the production **drafts** key (`DRAFTS_KEY`), never the publish key: it can generate, list and reject, and its approve returns 403. Publish yourself, with the publish key from your password manager, typed so it never appears on screen or in shell history:
 
 ```bash
 API=https://api.franklinwoodard.com
-curl -s -X POST $API/api/articles/generate -H "X-Admin-Key: $PROD_ADMIN_KEY" \
-  -H "Content-Type: application/json" -d '{"prompt": "How the difficulty adjustment works"}'
-curl -s $API/api/articles/pending -H "X-Admin-Key: $PROD_ADMIN_KEY"
+read -s K    # paste the production ADMIN_KEY, then Enter
+curl -s -X POST $API/api/articles/approve -H "X-Admin-Key: $K" \
+  -H "Content-Type: application/json" -d '{"draft_id": "abcd1234"}'
+unset K
 ```
 
 Generation runs in the background: the draft appears in `pending` as `running`, then `ready` or `failed`.
@@ -208,11 +207,29 @@ Practice this once, before you need it: restore a snapshot into a second volume,
 | Deploy the backend | `cd backend && fly deploy` (or a GitHub Action later) |
 | Backend logs | `fly logs` |
 | Change a secret | `fly secrets set NAME=value` (restarts the machine) |
+| Rotate a key | See "Rotating a key" below |
 | Roll back the frontend | Pages → Deployments → previous deployment → Rollback |
 | Roll back the backend | `fly releases`, then `fly deploy --image <image of the good release>` |
 | Back up data | `scripts/backup-data.sh` after approving articles (step 9) |
 | Volume snapshots | Daily, automatic; retention 14 days (step 9). `fly volumes snapshots list <volume-id>` |
 | Restart | `fly machine restart <id>`; data on the volume survives |
+
+## Config vs secrets
+
+Secrets (`fly secrets`) are only values that would hurt if published: `ADMIN_KEY`, `DRAFTS_KEY`, `LLM_API_KEY`, `CRITIC_API_KEY`. Everything else (`DATA_DIR`, `ALLOWED_ORIGINS`, `LLM_TIMEOUT`) lives in `fly.toml` `[env]`, where it is versioned and reviewed like code. `LLM_BASE_URL` and `LLM_MODEL` aren't secret either and can move to `[env]` the same way.
+
+**A Fly secret overrides an `[env]` value with the same name.** When moving a value from secrets to `[env]`: deploy first (nothing changes, the secret still wins), then `fly secrets unset NAME` (restarts the machine, now reading `[env]`). Check with `fly secrets list`: moved names should no longer be listed.
+
+## Rotating a key
+
+Zero downtime: the old key keeps working until every client has the new one. Example for the drafts key (the publish key is the same with `ADMIN_KEY` / `ADMIN_KEY_OLD`):
+
+1. Generate the new key in your password manager (version it, e.g. `DRAFTS_KEY v2`).
+2. `fly secrets set DRAFTS_KEY='<new>' DRAFTS_KEY_OLD='<current>'` (one restart; both keys now work).
+3. Update every client (the Wheel's `BTC_DRAFTS_KEY_LIVE`) and confirm it gets 200 on `/api/articles/pending`.
+4. `fly secrets unset DRAFTS_KEY_OLD`. The old key now gets 401. Mark it retired in the password manager.
+
+If a key leaked, skip the overlap: set the new key and unset the old one in one step, and accept a few minutes of 401s from your own tools.
 
 ## Costs (check before deploying; prices change)
 

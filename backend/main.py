@@ -20,7 +20,36 @@ logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("bitcoin-dashboard")
 
 METRICS = ["hashrate", "miningdifficulty", "difficulty", "blockheight", "nodes", "supply"]
-ADMIN_KEY = os.environ.get("ADMIN_KEY")
+# Two key scopes, both sent as the X-Admin-Key header.
+#   publish: ADMIN_KEY (and ADMIN_KEY_OLD during a rotation) can do everything, including approve.
+#   drafts:  DRAFTS_KEY (and DRAFTS_KEY_OLD) can generate, list and reject drafts, never publish.
+# Keys are read on every request, so tests and rotations need no module reload.
+SCOPE_KEYS = {
+    "publish": ("ADMIN_KEY", "ADMIN_KEY_OLD"),
+    "drafts": ("DRAFTS_KEY", "DRAFTS_KEY_OLD"),
+}
+
+def _key_matches(given: str, names: tuple[str, ...]) -> bool:
+    matched = False
+    for name in names:
+        expected = os.environ.get(name, "").strip()
+        # Compare every configured key (no early exit) in constant time.
+        if expected and secrets.compare_digest(given.encode(), expected.encode()):
+            matched = True
+    return matched
+
+def require_admin(x_admin_key: str | None, scope: str) -> None:
+    """401 if the key matches no scope; 403 if it is a drafts key used for a publish action.
+    Unset keys never match, so with no keys configured every admin request is refused."""
+    if not x_admin_key:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    if _key_matches(x_admin_key, SCOPE_KEYS["publish"]):
+        return
+    if _key_matches(x_admin_key, SCOPE_KEYS["drafts"]):
+        if scope == "drafts":
+            return
+        raise HTTPException(status_code=403, detail="This key can't publish")
+    raise HTTPException(status_code=401, detail="Unauthorized")
 
 _cache: dict[str, tuple[float, Any]] = {}
 _last_nodes: dict | None = None
@@ -264,8 +293,7 @@ async def list_articles():
 # so otherwise "pending" is treated as an article slug and returns 404.
 @app.get("/api/articles/pending")
 async def get_pending(x_admin_key: str | None = Header(default=None)):
-    if not ADMIN_KEY or not x_admin_key or not secrets.compare_digest(x_admin_key, ADMIN_KEY):
-        raise HTTPException(status_code=401, detail="Unauthorized")
+    require_admin(x_admin_key, "drafts")
     return list_pending()
 
 @app.get("/api/articles/{slug}")
@@ -281,8 +309,7 @@ async def generate_article(
     x_admin_key: str | None = Header(default=None),
     body: dict = Body(default={})
 ):
-    if not ADMIN_KEY or not x_admin_key or not secrets.compare_digest(x_admin_key, ADMIN_KEY):
-        raise HTTPException(status_code=401, detail="Unauthorized")
+    require_admin(x_admin_key, "drafts")
     prompt = body.get("prompt", "").strip()
     if not prompt:
         raise HTTPException(status_code=400, detail="prompt required")
@@ -295,8 +322,7 @@ async def approve_article(
     x_admin_key: str | None = Header(default=None),
     body: dict = Body(default={})
 ):
-    if not ADMIN_KEY or not x_admin_key or not secrets.compare_digest(x_admin_key, ADMIN_KEY):
-        raise HTTPException(status_code=401, detail="Unauthorized")
+    require_admin(x_admin_key, "publish")
     draft_id = body.get("draft_id", "").strip()
     override = bool(body.get("override", False))
     if not draft_id:
@@ -320,8 +346,7 @@ async def reject_article(
     x_admin_key: str | None = Header(default=None),
     body: dict = Body(default={})
 ):
-    if not ADMIN_KEY or not x_admin_key or not secrets.compare_digest(x_admin_key, ADMIN_KEY):
-        raise HTTPException(status_code=401, detail="Unauthorized")
+    require_admin(x_admin_key, "drafts")
     draft_id = body.get("draft_id", "").strip()
     if not draft_id:
         raise HTTPException(status_code=400, detail="draft_id required")

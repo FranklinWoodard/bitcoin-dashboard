@@ -44,12 +44,14 @@ Frontend runs at `http://localhost:5173`
 
 The frontend talks only to the backend. In development (`npm run dev`) it expects the backend at `http://127.0.0.1:8001`; point it elsewhere with `VITE_API_URL` (e.g. in `frontend/.env.local`). `npm run build` targets the production API (`frontend/.env.production`); to build against your local backend instead, run `VITE_API_URL=http://127.0.0.1:8001 npm run build`. The dev server always uses port 5173 and stops with an error if that port is taken, because the backend only accepts requests from that address.
 
-**Configuration:** the backend reads these environment variables (names in `.env.example`; never commit real values):
+**Configuration:** the backend reads these environment variables (names in `.env.example`; never commit real values). Admin keys are sent as the `X-Admin-Key` header. A missing or unknown key gets 401; a drafts key used to approve gets 403. Unset keys never match, so with no keys set every admin request is refused.
 
 | Variable | Needed for | Notes |
 |---|---|---|
 | `ALLOWED_ORIGINS` | Deployment | Comma-separated extra browser origins allowed to call the API, e.g. `https://franklinwoodard.com`. Local dev (`localhost:5173`, `127.0.0.1:5173`) is always allowed. |
-| `ADMIN_KEY` | Article admin endpoints | Any long random string. If unset, all admin endpoints refuse requests. |
+| `ADMIN_KEY` | Article admin endpoints (publish scope) | Any long random string. Can do everything, including approve (publish). Keep it with the person who publishes. |
+| `DRAFTS_KEY` | Article admin endpoints (drafts scope) | A different long random string. Can generate, list and reject drafts; approve returns 403. Give this one to tools such as the Wheel of Agents. |
+| `ADMIN_KEY_OLD` / `DRAFTS_KEY_OLD` | Key rotation only | The previous key, accepted alongside the new one while clients switch over. Unset when done. |
 | `LLM_API_KEY` | Article generation | Key for an OpenAI-compatible chat API. |
 | `LLM_BASE_URL` | Article generation | Defaults to `https://api.openai.com/v1`. |
 | `LLM_MODEL` | Article generation | Defaults to `gpt-4o-mini`. |
