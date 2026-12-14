@@ -90,7 +90,7 @@ Visual rules live in `docs/design.md`.
 
 ## Article generation flow (#17)
 
-Admin-key protected:
+Admin-key protected (`X-Admin-Key`), with two scopes. The **publish** scope (`ADMIN_KEY`) can call every route below. The **drafts** scope (`DRAFTS_KEY`) can call all but `approve`, which answers it with 403; a missing or unknown key gets 401. `ADMIN_KEY_OLD` / `DRAFTS_KEY_OLD` are accepted with the same scope during a rotation. Keys are compared in constant time and read per request. Tools that run unattended (the Wheel of Agents) hold only the drafts key, so a leaked tool key can't publish.
 - `POST /api/articles/generate` — returns `{draft_id, status: "running"}` immediately; generation runs in the background. The draft appears in `/pending` with `status: running | ready | failed`, `started`/`finished` timestamps, and `error` on failure.
 - `GET /api/articles/pending` — list drafts (including running ones)
 - `POST /api/articles/reject` — discard draft (409 if still running)
